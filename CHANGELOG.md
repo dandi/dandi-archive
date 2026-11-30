@@ -1,3 +1,15 @@
+# v1.2.6 (Mon Nov 30 2026)
+
+#### 🐛 Bug Fix
+
+- Account for leap years in embargo end date validation [#3013](https://github.com/dandi/dandi-archive/pull/3013) ([@jjnesbitt](https://github.com/jjnesbitt))
+
+#### Authors: 1
+
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+
+---
+
 # v1.2.5 (Tue Nov 17 2026)
 
 #### 🐛 Bug Fix
