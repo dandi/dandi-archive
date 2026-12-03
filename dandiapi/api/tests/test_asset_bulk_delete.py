@@ -68,6 +68,10 @@ def test_asset_rest_bulk_delete(api_client, version_with_assets):
     assert version.status == Version.Status.PENDING
     assert version.modified > start_time
 
+    # Nothing is left in the totals of the version
+    assert version.asset_count == 0
+    assert version.size == 0
+
     # One audit record is written per removed asset
     records = AuditRecord.objects.filter(
         dandiset_id=version.dandiset.id, record_type='remove_asset'
@@ -98,6 +102,11 @@ def test_asset_rest_bulk_delete_partial(api_client, version_with_assets):
     root = AssetPath.objects.get(version=version, path='foo')
     assert root.aggregate_files == 1
     assert root.aggregate_size == assets[2].size
+
+    # As should the totals of the version
+    version.refresh_from_db()
+    assert version.asset_count == 1
+    assert version.size == assets[2].size
 
     # The deleted assets' leaf paths are gone
     for asset in assets[:2]:
