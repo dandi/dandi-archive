@@ -8,7 +8,7 @@ from dandischema.conf import get_instance_config
 from django.contrib.auth.models import User
 from django.contrib.postgres.lookups import Unaccent
 from django.db import transaction
-from django.db.models import Count, F, Max, OuterRef, QuerySet, Subquery, TextField
+from django.db.models import Count, Exists, F, Max, OuterRef, QuerySet, Subquery, TextField
 from django.db.models.functions import Cast, Coalesce
 from django.db.models.query_utils import Q
 from django.http import Http404
@@ -215,20 +215,25 @@ class DandisetViewSet(ReadOnlyModelViewSet):
                 version_count__gt=1
             )
         if not show_empty:
-            # Get the most recent version of every dandiset in the queryset
-            most_recent_versions = (
-                Version.objects.filter(dandiset__in=queryset)
-                .order_by('dandiset_id', '-created')
-                .distinct('dandiset_id')
+            # The most recent version of each dandiset. This is nested within the query on asset
+            # paths below, hence the dandiset being two levels up.
+            most_recent_version_id = (
+                Version.objects.filter(dandiset=OuterRef(OuterRef('pk')))
+                .order_by('-created')
+                .values('id')[:1]
             )
 
-            # The root asset path of a version stores its total file count, so the most recent
-            # versions which aren't empty are those whose root asset path contains any files.
-            nonempty_version_ids = AssetPath.objects.filter(
-                version__in=most_recent_versions, path=ROOT_PATH, aggregate_files__gt=0
-            ).values_list('version_id', flat=True)
-
-            queryset = queryset.filter(versions__in=nonempty_version_ids)
+            # The root asset path of a version stores its total file count, so a dandiset isn't
+            # empty if the root asset path of its most recent version contains any files.
+            queryset = queryset.filter(
+                Exists(
+                    AssetPath.objects.filter(
+                        version=Subquery(most_recent_version_id),
+                        path=ROOT_PATH,
+                        aggregate_files__gt=0,
+                    )
+                )
+            )
         if not show_embargoed:
             queryset = queryset.filter(embargo_status='OPEN')
         if filter_starred:
