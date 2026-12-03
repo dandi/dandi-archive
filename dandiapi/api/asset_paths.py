@@ -7,12 +7,12 @@ from django.db.models import Count, F, OuterRef, QuerySet, Subquery, Sum
 from django.db.models.functions import Coalesce
 from tqdm import tqdm
 
-# Import only the asset paths models
 from dandiapi.api.models.asset_paths import AssetPath, AssetPathRelation
+from dandiapi.api.models.version import Version
 
 # Import models for type checking only (prevent cyclic imports)
 if TYPE_CHECKING:
-    from dandiapi.api.models import Asset, Version
+    from dandiapi.api.models import Asset
     from dandiapi.zarr.models import ZarrArchive
 
 
@@ -28,18 +28,6 @@ def extract_paths(path: str) -> list[str]:
         nodepaths[i] = f'{nodepaths[i - 1]}/{nodepaths[i]}'
 
     return nodepaths
-
-
-def get_root_paths_many(versions: QuerySet[Version], *, join_assets=False) -> QuerySet[AssetPath]:
-    """Return all root paths for all provided versions."""
-    qs = AssetPath.objects.get_queryset()
-
-    # Use prefetch_related here instead of select_related,
-    # as otherwise the resulting join is very large
-    if join_assets:
-        qs = qs.prefetch_related('asset', 'asset__blob', 'asset__zarr')
-
-    return qs.filter(version__in=versions).exclude(path__contains='/').order_by('path')
 
 
 def get_root_paths(version: Version) -> QuerySet[AssetPath]:
@@ -100,6 +88,19 @@ def search_asset_paths(query: str, version: Version) -> QuerySet[AssetPath] | No
         return None
 
     return get_path_children(path)
+
+
+def _update_version_totals(version: Version, *, files: int, size: int):
+    """
+    Add the given file count and size to the totals stored on a version.
+
+    Negative values subtract. The update is performed in the database, relative to the current
+    values, so the totals of the provided version instance are not updated.
+    """
+    Version.objects.filter(id=version.id).update(
+        asset_count=F('asset_count') + files,
+        size=F('size') + size,
+    )
 
 
 def insert_asset_paths(asset: Asset, version: Version):
@@ -173,6 +174,10 @@ def _add_asset_paths(asset: Asset, version: Version):
         aggregate_files=F('aggregate_files') + 1,
     )
 
+    # Apply the same increment to the totals of the version. This is done last, as every change
+    # to the assets of a version waits on this row, so it should be locked as briefly as possible.
+    _update_version_totals(version, files=1, size=leaf.asset.size)
+
 
 def _delete_asset_paths(asset: Asset, version: Version):
     leaf: AssetPath | None = AssetPath.objects.filter(asset=asset, version=version).first()
@@ -209,6 +214,10 @@ def _delete_asset_paths(asset: Asset, version: Version):
     # ancestors can have reached zero, so restrict the delete to those rows.
     AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).delete()
 
+    # Apply the same decrement to the totals of the version, which is done last for the same
+    # reason as when adding an asset path.
+    _update_version_totals(version, files=-1, size=-leaf_size)
+
 
 @transaction.atomic
 def delete_asset_paths_many(assets: list[Asset], version: Version):
@@ -232,6 +241,12 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
         )
     )
 
+    # Get the total size of the leaf paths before they're reduced to zero below, as it's
+    # needed to update the totals of the version.
+    leaf_size = AssetPath.objects.filter(id__in=leaf_ids).aggregate(
+        size=Coalesce(Sum('aggregate_size'), 0)
+    )['size']
+
     # Subtract the aggregate size and file count of all relevant child paths from all relevant
     # parent paths. This will also reduce all leaf asset paths to have a size and file count of
     # zero, since all asset paths point to themselves exactly once.
@@ -249,6 +264,10 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
 
     # Delete leaf nodes and any other ancestor paths with no contained files
     AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).delete()
+
+    # Apply the same decrement to the totals of the version, which is done last for the same
+    # reason as when adding an asset path.
+    _update_version_totals(version, files=-len(leaf_ids), size=-leaf_size)
 
 
 @transaction.atomic
@@ -270,15 +289,13 @@ def update_asset_paths(old_asset: Asset, new_asset: Asset, version: Version):
 @transaction.atomic
 def add_version_asset_paths(version: Version):
     """Add every asset from a version."""
-    # Leaves
+    # Just insert the asset paths, don't do aggregation yet (see below)
     for asset in tqdm(version.assets.all()):
         insert_asset_paths(asset, version)
 
     # Compute aggregate file size + count for each asset path, instead of when each asset
     # is added. This is done because updating the same row many times within a transaction is slow.
     # https://stackoverflow.com/a/60221875
-
-    # Get all nodes which haven't been computed yet
     nodes = AssetPath.objects.filter(version=version, aggregate_files=0)
     for node in tqdm(nodes):
         child_link_ids = node.child_links.distinct('child_id').values_list('child_id', flat=True)
@@ -292,6 +309,16 @@ def add_version_asset_paths(version: Version):
         node.aggregate_files += child_leaves.count()
         node.aggregate_size += sizes['size'] + sizes['zsize']
         node.save()
+
+    # Set the totals of the version to the sum of its root paths, which now account for
+    # everything within it. These are set outright instead of incremented, so that this remains
+    # correct if some paths had already been added.
+    totals = get_root_paths(version).aggregate(
+        files=Coalesce(Sum('aggregate_files'), 0), size=Coalesce(Sum('aggregate_size'), 0)
+    )
+    Version.objects.filter(id=version.id).update(asset_count=totals['files'], size=totals['size'])
+    version.asset_count = totals['files']
+    version.size = totals['size']
 
 
 @transaction.atomic

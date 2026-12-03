@@ -10,7 +10,6 @@ from dandiapi.api.asset_paths import (
     delete_asset_paths,
     extract_paths,
     get_root_paths,
-    get_root_paths_many,
     search_asset_paths,
     update_asset_paths,
 )
@@ -158,6 +157,11 @@ def test_asset_path_add_version_asset_paths(asset_factory):
         .exists()
     )
 
+    # Check the totals of the version, both as returned and as stored
+    assert (version.asset_count, version.size) == (4, 400)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (4, 400)
+
 
 @pytest.mark.django_db
 def test_asset_path_add_version_asset_paths_idempotent(asset_factory):
@@ -180,6 +184,9 @@ def test_asset_path_add_version_asset_paths_idempotent(asset_factory):
         assert path.aggregate_files == 1
         assert path.asset is not None
         assert path.aggregate_size == path.asset.size
+
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (4, 400)
 
 
 @pytest.mark.django_db
@@ -346,25 +353,109 @@ def test_asset_path_get_root_paths(asset_factory):
 
 
 @pytest.mark.django_db
-def test_asset_path_get_root_paths_many(asset_factory):
-    version = DraftVersionFactory.create()
-    version.assets.add(asset_factory(path='a'))
-    version.assets.add(asset_factory(path='b/c'))
-    version.assets.add(asset_factory(path='d'))
-    version.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version)
+def test_asset_path_version_totals_add_delete(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='foo/bar.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='baz.txt', blob=asset_blob_factory(size=256))
+    version.assets.add(asset1)
+    version.assets.add(asset2)
 
-    version2 = DraftVersionFactory.create()
-    version2.assets.add(asset_factory(path='a'))
-    version2.assets.add(asset_factory(path='b/c'))
-    version2.assets.add(asset_factory(path='d'))
-    version2.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version2)
+    # A version starts out empty
+    assert (version.asset_count, version.size) == (0, 0)
 
-    # assert that the 4 root paths from each version are found
-    assert (
-        get_root_paths_many(Version.objects.filter(id__in=[version.id, version2.id])).count() == 8
-    )
+    # The version totals every asset within it, at any depth
+    add_asset_paths(asset1, version)
+    add_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+    # Adding the same asset again changes nothing
+    add_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+    delete_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 256)
+
+    # Deleting the same asset again changes nothing
+    delete_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 256)
+
+    delete_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (0, 0)
+    assert not AssetPath.objects.filter(version=version).exists()
+
+    # And it can be added to again
+    add_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 128)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_update_asset(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    old_asset: Asset = asset_factory(path='a/b.txt', blob=asset_blob_factory(size=128))
+    new_asset: Asset = asset_factory(path='c.txt', blob=asset_blob_factory(size=256))
+    version.assets.add(old_asset)
+    add_asset_paths(old_asset, version)
+
+    version.assets.remove(old_asset)
+    version.assets.add(new_asset)
+    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
+
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 256)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_separate_versions(asset_factory, asset_blob_factory):
+    version1: Version = DraftVersionFactory.create()
+    version2: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=256))
+    version1.assets.add(asset1)
+    version2.assets.add(asset2)
+    add_asset_paths(asset1, version1)
+    add_asset_paths(asset2, version2)
+
+    version1.refresh_from_db()
+    version2.refresh_from_db()
+    assert (version1.asset_count, version1.size) == (1, 128)
+    assert (version2.asset_count, version2.size) == (1, 256)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_not_overwritten_by_save(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    asset: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=128))
+    version.assets.add(asset)
+
+    # This instance was loaded before the asset was added, so its totals are out of date
+    stale_version = Version.objects.get(id=version.id)
+    add_asset_paths(asset, version)
+    assert (stale_version.asset_count, stale_version.size) == (0, 0)
+
+    # Saving it must still save every other field, without overwriting the totals
+    stale_version.name = 'A new name'
+    stale_version.save()
+
+    version.refresh_from_db()
+    assert version.name == 'A new name'
+    assert (version.asset_count, version.size) == (1, 128)
+
+    # The same is true if the totals are explicitly requested, or if all fields are
+    for update_fields in (['name', 'asset_count', 'size'], ['asset_count', 'size'], None):
+        stale_version.name = f'Saved with {update_fields}'
+        stale_version.save(update_fields=update_fields)
+
+        version.refresh_from_db()
+        assert (version.asset_count, version.size) == (1, 128)
+
+    # The last save was of all fields, so the name must have been saved
+    assert version.name == 'Saved with None'
 
 
 @pytest.mark.django_db
