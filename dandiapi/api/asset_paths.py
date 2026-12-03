@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from django.db import IntegrityError, transaction
-from django.db.models import Count, F, OuterRef, QuerySet, Subquery, Sum
+from django.db import IntegrityError, connection, transaction
+from django.db.models import F, QuerySet, Sum
 from django.db.models.functions import Coalesce
 from tqdm import tqdm
 
@@ -236,27 +236,32 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
     if not leaf_ids:
         return
 
-    # Construct a subquery that summarizes the aggregate_size and file_count of all descendant
-    # asset paths of the parent asset path, filtered to only include the provided assets.
-    # This subquery can then be directly inserted into the asset path update query.
-    deltas = (
-        AssetPathRelation.objects.filter(child_id__in=leaf_ids, parent_id=OuterRef('id'))
-        .order_by()
-        .values('parent_id')
-        .annotate(
-            size=Sum('child__aggregate_size'),
-            files=Count('child_id'),
-        )
-    )
-
     # Subtract the aggregate size and file count of all relevant child paths from all relevant
     # parent paths. This will also reduce all leaf asset paths to have a size and file count of
     # zero, since all asset paths point to themselves exactly once.
-    ancestor_ids = AssetPathRelation.objects.filter(child_id__in=leaf_ids).values('parent_id')
-    AssetPath.objects.filter(id__in=ancestor_ids).update(
-        aggregate_size=F('aggregate_size') - Subquery(deltas.values('size')),
-        aggregate_files=F('aggregate_files') - Subquery(deltas.values('files')),
-    )
+    #
+    # The amounts to subtract from each parent path are computed in a single pass over the
+    # relations of the leaf paths, which is then joined to the update. This is written in SQL as
+    # the ORM can only express it as a subquery that is run once for every parent path, which
+    # reads every relation of that parent. For the root path, that is every path in the version.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            UPDATE {AssetPath._meta.db_table} AS parent
+            SET
+                aggregate_size = parent.aggregate_size - deltas.size,
+                aggregate_files = parent.aggregate_files - deltas.files
+            FROM (
+                SELECT relation.parent_id, SUM(child.aggregate_size) AS size, COUNT(*) AS files
+                FROM {AssetPathRelation._meta.db_table} AS relation
+                INNER JOIN {AssetPath._meta.db_table} AS child ON child.id = relation.child_id
+                WHERE relation.child_id = ANY(%s)
+                GROUP BY relation.parent_id
+            ) AS deltas
+            WHERE parent.id = deltas.parent_id
+            """,  # noqa: S608
+            [leaf_ids],
+        )
 
     # Ensure that none of the leaf nodes have a remaining size or file count
     if AssetPath.objects.filter(id__in=leaf_ids).exclude(aggregate_size=0).exists():
@@ -266,6 +271,7 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
 
     # Delete leaf nodes and any other ancestor paths with no contained files.
     # The root path is the exception, as it always exists.
+    ancestor_ids = AssetPathRelation.objects.filter(child_id__in=leaf_ids).values('parent_id')
     AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).exclude(
         path=ROOT_PATH
     ).delete()
