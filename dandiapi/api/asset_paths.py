@@ -37,16 +37,19 @@ def get_toplevel_paths(version: Version) -> QuerySet[AssetPath]:
     These are the folders and files directly beneath the root path of the version. The root path
     itself is not included.
     """
-    # The root path links to every path in the version, so its direct children are the paths
-    # that it links to with a depth of 1. This excludes the root path itself, at depth 0.
-    toplevel_path_ids = AssetPathRelation.objects.filter(
-        parent__version=version, parent__path=ROOT_PATH, depth=1
-    ).values('child')
-
     # Use prefetch_related here instead of select_related,
     # as otherwise the resulting join is very large
     qs = AssetPath.objects.prefetch_related('asset', 'asset__blob', 'asset__zarr')
-    return qs.filter(id__in=toplevel_path_ids).order_by('path')
+
+    # Top level paths are found by their path, instead of by the relations of the root path. This
+    # reads them from the index on (version, path) in the order they're returned, so that a page
+    # of results doesn't require every top level path to be fetched and sorted first.
+    return (
+        qs.filter(version=version)
+        .exclude(path=ROOT_PATH)
+        .exclude(path__contains='/')
+        .order_by('path')
+    )
 
 
 def get_path_children(path: AssetPath, depth: int | None = 1) -> QuerySet[AssetPath]:
