@@ -8,7 +8,7 @@ from dandischema.conf import get_instance_config
 from django.contrib.auth.models import User
 from django.contrib.postgres.lookups import Unaccent
 from django.db import transaction
-from django.db.models import Count, Max, OuterRef, QuerySet, Subquery, Sum, TextField
+from django.db.models import Count, F, Max, OuterRef, QuerySet, Subquery, TextField
 from django.db.models.functions import Cast, Coalesce
 from django.db.models.query_utils import Q
 from django.http import Http404
@@ -22,10 +22,9 @@ from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings as drf_settings
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
-from dandiapi.api.asset_paths import get_root_paths_many
 from dandiapi.api.mail import send_ownership_change_emails
 from dandiapi.api.models import Dandiset, Version
-from dandiapi.api.models.asset_paths import AssetPath
+from dandiapi.api.models.asset_paths import ROOT_PATH, AssetPath
 from dandiapi.api.models.dandiset import DandisetStar
 from dandiapi.api.services import audit
 from dandiapi.api.services.dandiset import (
@@ -113,16 +112,12 @@ class DandisetOrderingFilter(filters.OrderingFilter):
             latest_version = Version.objects.filter(dandiset=OuterRef('pk')).order_by('-created')[
                 :1
             ]
+            # The size of a version is stored on its root asset path
+            root_path = AssetPath.objects.filter(version=OuterRef('pk'), path=ROOT_PATH)
             queryset = queryset.annotate(
                 size=Subquery(
                     latest_version.annotate(
-                        size=Coalesce(
-                            Sum(
-                                'asset_paths__aggregate_size',
-                                filter=~Q(asset_paths__path__contains='/'),
-                            ),
-                            0,
-                        )
+                        size=Coalesce(Subquery(root_path.values('aggregate_size')), 0)
                     ).values('size')
                 )
             ).order_by(ordering)
@@ -227,17 +222,11 @@ class DandisetViewSet(ReadOnlyModelViewSet):
                 .distinct('dandiset_id')
             )
 
-            # Use asset paths to determine which of these most recent versions are empty. This is
-            # done by simply querying the table for any asset paths from any of the most recent
-            # versions, and returning back the list of version IDs. This may seem like it
-            # accomplishes nothing, but since asset paths only exist when assets on a version exist,
-            # it filters out versions which have no assets (those that are empty).
-            nonempty_version_ids = (
-                AssetPath.objects.filter(version__in=most_recent_versions)
-                .order_by()
-                .distinct('version_id')
-                .values_list('version_id', flat=True)
-            )
+            # The root asset path of a version stores its total file count, so the most recent
+            # versions which aren't empty are those whose root asset path contains any files.
+            nonempty_version_ids = AssetPath.objects.filter(
+                version__in=most_recent_versions, path=ROOT_PATH, aggregate_files__gt=0
+            ).values_list('version_id', flat=True)
 
             queryset = queryset.filter(versions__in=nonempty_version_ids)
         if not show_embargoed:
@@ -318,15 +307,12 @@ class DandisetViewSet(ReadOnlyModelViewSet):
             .order_by('-version', '-modified')
         )
 
-        # This query sums the size and file count for root paths, and groups by the version_id,
-        # ensuring that the queryset is unique w.r.t the version_id. For some reason, the
-        # `order_by` clause is necessary to ensure this grouping
+        # The size and file count of each version is stored on its root asset path
         version_stats = {
             entry['version_id']: entry
-            for entry in get_root_paths_many(versions=relevant_versions)
-            .values('version_id')
-            .annotate(total_size=Sum('aggregate_size'), num_assets=Sum('aggregate_files'))
-            .order_by()
+            for entry in AssetPath.objects.filter(
+                version__in=relevant_versions, path=ROOT_PATH
+            ).values('version_id', total_size=F('aggregate_size'), num_assets=F('aggregate_files'))
         }
 
         def annotate_version(version: Version):

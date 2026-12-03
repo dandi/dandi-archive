@@ -12,6 +12,7 @@ from django.utils import timezone
 import factory
 import faker
 
+from dandiapi.api.asset_paths import create_root_path
 from dandiapi.api.models import (
     Asset,
     AssetBlob,
@@ -161,6 +162,12 @@ class BaseVersionFactory(factory.django.DjangoModelFactory):
                 }
             )
         return metadata
+
+    @factory.post_generation
+    def root_path(self, create: bool, extracted: None) -> None:  # noqa: FBT001
+        # Every version has a root asset path, which is created along with the version
+        if create:
+            create_root_path(self)
 
     @factory.post_generation
     def assets(self, create: bool, extracted: list[Asset]) -> None:  # noqa: FBT001

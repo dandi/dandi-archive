@@ -13,9 +13,9 @@ from django.db import models
 from django.db.models.query_utils import Q
 from django_extensions.db.models import TimeStampedModel
 
-from dandiapi.api.asset_paths import get_root_paths
 from dandiapi.api.models.metadata import PublishableMetadataMixin
 
+from .asset_paths import ROOT_PATH
 from .dandiset import Dandiset
 
 logger = logging.getLogger(__name__)
@@ -75,16 +75,16 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
             HashIndex(fields=['name']),
         ]
 
+    # The totals of a version are stored on its root asset path
     @property
     def asset_count(self):
-        return get_root_paths(self).aggregate(nfiles=models.Sum('aggregate_files'))['nfiles'] or 0
+        root_path = self.asset_paths.filter(path=ROOT_PATH).first()
+        return root_path.aggregate_files if root_path is not None else 0
 
     @property
     def size(self):
-        return (
-            get_root_paths(self).aggregate(total_size=models.Sum('aggregate_size'))['total_size']
-            or 0
-        )
+        root_path = self.asset_paths.filter(path=ROOT_PATH).first()
+        return root_path.aggregate_size if root_path is not None else 0
 
     @property
     def active_uploads(self):

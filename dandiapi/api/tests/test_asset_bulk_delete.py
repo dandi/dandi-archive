@@ -7,7 +7,7 @@ import pytest
 
 from dandiapi.api.asset_paths import add_asset_paths
 from dandiapi.api.models import AuditRecord, Version
-from dandiapi.api.models.asset_paths import AssetPath
+from dandiapi.api.models.asset_paths import ROOT_PATH, AssetPath
 from dandiapi.api.models.dandiset import Dandiset
 from dandiapi.api.tests.factories import (
     DraftVersionFactory,
@@ -60,8 +60,12 @@ def test_asset_rest_bulk_delete(api_client, version_with_assets):
     for asset in assets:
         asset.refresh_from_db()
 
-    # All paths, including the now-empty parent folders, are cleaned up
-    assert not AssetPath.objects.filter(version=version).exists()
+    # All paths, including the now-empty parent folders, are cleaned up.
+    # Only the root asset path remains, with nothing left in it.
+    root = AssetPath.objects.get(version=version)
+    assert root.path == ROOT_PATH
+    assert root.aggregate_files == 0
+    assert root.aggregate_size == 0
 
     # The version is marked for revalidation, and its modified date bumped
     version.refresh_from_db()
@@ -95,7 +99,12 @@ def test_asset_rest_bulk_delete_partial(api_client, version_with_assets):
     assert list(version.assets.all()) == [assets[2]]
 
     # The remaining asset's ancestors should account for exactly that asset
-    root = AssetPath.objects.get(version=version, path='foo')
+    toplevel = AssetPath.objects.get(version=version, path='foo')
+    assert toplevel.aggregate_files == 1
+    assert toplevel.aggregate_size == assets[2].size
+
+    # As should the version totals, stored on the root asset path
+    root = AssetPath.objects.get(version=version, path=ROOT_PATH)
     assert root.aggregate_files == 1
     assert root.aggregate_size == assets[2].size
 

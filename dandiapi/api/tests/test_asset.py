@@ -75,7 +75,7 @@ def test_asset_rest_path(api_client, asset_factory):
     # Add asset path
     add_asset_paths(asset, version)
 
-    # Retrieve root paths
+    # Retrieve top level paths
     resp = api_client.get(
         f'/api/dandisets/{version.dandiset.identifier}/versions/{version.version}/assets/paths/',
         {'path_prefix': ''},
@@ -95,7 +95,7 @@ def test_asset_rest_path_not_found(api_client, asset_factory):
     # Add asset path
     add_asset_paths(asset, version)
 
-    # Retrieve root paths
+    # Retrieve top level paths
     resp = api_client.get(
         f'/api/dandisets/{version.dandiset.identifier}/versions/{version.version}/assets/paths/',
         {'path_prefix': 'bar'},

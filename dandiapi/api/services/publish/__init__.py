@@ -11,7 +11,7 @@ from django.db import transaction
 from more_itertools import ichunked
 
 from dandiapi.api import doi
-from dandiapi.api.asset_paths import add_version_asset_paths
+from dandiapi.api.asset_paths import add_version_asset_paths, create_root_path
 from dandiapi.api.models import Asset, Dandiset, Version
 from dandiapi.api.services import audit
 from dandiapi.api.services.exceptions import NotAllowedError
@@ -135,6 +135,7 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
 
         new_version: Version = _build_publishable_version_from_draft(old_version)
         new_version.save()
+        create_root_path(new_version)
 
         # Bulk create the join table rows to optimize linking assets to new_version
         AssetVersions = Version.assets.through  # noqa: N806

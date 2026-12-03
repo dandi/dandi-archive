@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dandischema.consts import DANDI_SCHEMA_VERSION
+from django.db import IntegrityError
 from django.db.models import Q, QuerySet
 import pytest
 
@@ -9,15 +10,15 @@ from dandiapi.api.asset_paths import (
     add_version_asset_paths,
     delete_asset_paths,
     extract_paths,
-    get_root_paths,
-    get_root_paths_many,
+    get_toplevel_paths,
     search_asset_paths,
     update_asset_paths,
 )
 from dandiapi.api.models import Asset, AssetPath, Version
-from dandiapi.api.models.asset_paths import AssetPathRelation
+from dandiapi.api.models.asset_paths import ROOT_PATH, AssetPathRelation
 from dandiapi.api.services.asset import add_asset_to_version
 from dandiapi.api.services.asset.exceptions import AssetAlreadyExistsError
+from dandiapi.api.services.dandiset import create_open_dandiset
 from dandiapi.api.tasks import publish_dandiset_task
 from dandiapi.api.tests.factories import DraftVersionFactory, UserFactory
 
@@ -139,6 +140,7 @@ def test_asset_path_add_version_asset_paths(asset_factory):
 
     # Check paths have expected file count and size
     paths = [
+        (ROOT_PATH, 4, 400),
         ('foo', 3, 300),
         ('foo/bar', 2, 200),
         ('foo/baz', 1, 100),
@@ -180,6 +182,9 @@ def test_asset_path_add_version_asset_paths_idempotent(asset_factory):
         assert path.aggregate_files == 1
         assert path.asset is not None
         assert path.aggregate_size == path.asset.size
+
+    root = AssetPath.objects.get(version=version, path=ROOT_PATH)
+    assert (root.aggregate_files, root.aggregate_size) == (4, 400)
 
 
 @pytest.mark.django_db
@@ -334,7 +339,7 @@ def test_asset_path_publish_version(asset_factory):
 
 
 @pytest.mark.django_db
-def test_asset_path_get_root_paths(asset_factory):
+def test_asset_path_get_toplevel_paths(asset_factory):
     version = DraftVersionFactory.create()
     version.assets.add(asset_factory(path='a'))
     version.assets.add(asset_factory(path='b/c'))
@@ -342,29 +347,142 @@ def test_asset_path_get_root_paths(asset_factory):
     version.assets.add(asset_factory(path='e/f/g'))
     add_version_asset_paths(version)
 
-    assert get_root_paths(version).count() == 4
+    assert get_toplevel_paths(version).count() == 4
+
+    # The root asset path is the parent of the top level paths, and isn't one itself
+    assert AssetPath.objects.filter(version=version, path=ROOT_PATH).exists()
+    assert ROOT_PATH not in [path.path for path in get_toplevel_paths(version)]
 
 
 @pytest.mark.django_db
-def test_asset_path_get_root_paths_many(asset_factory):
-    version = DraftVersionFactory.create()
-    version.assets.add(asset_factory(path='a'))
-    version.assets.add(asset_factory(path='b/c'))
-    version.assets.add(asset_factory(path='d'))
-    version.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version)
+def test_asset_path_root_path_created_with_version():
+    version: Version = DraftVersionFactory.create()
 
-    version2 = DraftVersionFactory.create()
-    version2.assets.add(asset_factory(path='a'))
-    version2.assets.add(asset_factory(path='b/c'))
-    version2.assets.add(asset_factory(path='d'))
-    version2.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version2)
+    # Every version has a root path from the start, linked only to itself
+    root = AssetPath.objects.get(version=version)
+    assert root.path == ROOT_PATH
+    assert root.asset is None
+    assert (root.aggregate_files, root.aggregate_size) == (0, 0)
+    relations = AssetPathRelation.objects.filter(parent__version=version)
+    assert list(relations.values_list('parent', 'child', 'depth')) == [(root.id, root.id, 0)]
+    assert version.asset_count == 0
+    assert version.size == 0
 
-    # assert that the 4 root paths from each version are found
-    assert (
-        get_root_paths_many(Version.objects.filter(id__in=[version.id, version2.id])).count() == 8
+
+@pytest.mark.django_db
+def test_asset_path_root_path_created_with_dandiset():
+    user = UserFactory.create()
+    _, version = create_open_dandiset(
+        user=user, version_name='A dandiset', version_metadata={'description': 'A description'}
     )
+
+    # The draft version of a new dandiset has a root path, linked to itself
+    root = AssetPath.objects.get(version=version)
+    assert root.path == ROOT_PATH
+    assert AssetPathRelation.objects.filter(parent=root, child=root, depth=0).exists()
+
+
+@pytest.mark.django_db
+def test_asset_path_root_path_add_delete(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='foo/bar.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='baz.txt', blob=asset_blob_factory(size=256))
+    version.assets.add(asset1)
+    version.assets.add(asset2)
+    root = AssetPath.objects.get(version=version, path=ROOT_PATH)
+
+    # The root path totals every asset in the version, at any depth
+    add_asset_paths(asset1, version)
+    add_asset_paths(asset2, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (2, 384)
+    assert version.asset_count == 2
+    assert version.size == 384
+
+    # The root path is the parent of every path in the version, at the depth of that path
+    assert sorted(
+        AssetPathRelation.objects.filter(parent=root).values_list('child__path', 'depth')
+    ) == [('', 0), ('baz.txt', 1), ('foo', 1), ('foo/bar.txt', 2)]
+    assert list(AssetPathRelation.objects.filter(child=root).values_list('parent', flat=True)) == [
+        root.id
+    ]
+
+    # Adding the same asset again changes nothing
+    add_asset_paths(asset2, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (2, 384)
+
+    delete_asset_paths(asset1, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (1, 256)
+
+    # Deleting the same asset again changes nothing
+    delete_asset_paths(asset1, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (1, 256)
+
+    # The root path is the only path kept once the version is empty
+    delete_asset_paths(asset2, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (0, 0)
+    assert list(AssetPath.objects.filter(version=version)) == [root]
+    assert list(AssetPathRelation.objects.filter(parent=root).values_list('child', flat=True)) == [
+        root.id
+    ]
+
+    # And it can be added to again
+    add_asset_paths(asset1, version)
+    root.refresh_from_db()
+    assert (root.aggregate_files, root.aggregate_size) == (1, 128)
+
+
+@pytest.mark.django_db
+def test_asset_path_root_path_update_asset(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    old_asset: Asset = asset_factory(path='a/b.txt', blob=asset_blob_factory(size=128))
+    new_asset: Asset = asset_factory(path='c.txt', blob=asset_blob_factory(size=256))
+    version.assets.add(old_asset)
+    add_asset_paths(old_asset, version)
+
+    version.assets.remove(old_asset)
+    version.assets.add(new_asset)
+    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
+
+    root = AssetPath.objects.get(version=version, path=ROOT_PATH)
+    assert (root.aggregate_files, root.aggregate_size) == (1, 256)
+
+
+@pytest.mark.django_db
+def test_asset_path_root_path_separate_versions(asset_factory, asset_blob_factory):
+    version1: Version = DraftVersionFactory.create()
+    version2: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=256))
+    version1.assets.add(asset1)
+    version2.assets.add(asset2)
+    add_asset_paths(asset1, version1)
+    add_asset_paths(asset2, version2)
+
+    assert AssetPath.objects.get(version=version1, path=ROOT_PATH).aggregate_size == 128
+    assert AssetPath.objects.get(version=version2, path=ROOT_PATH).aggregate_size == 256
+
+
+@pytest.mark.django_db
+def test_asset_path_root_path_unique(ingested_asset):
+    version = ingested_asset.versions.first()
+    assert AssetPath.objects.filter(version=version, path=ROOT_PATH).count() == 1
+
+    # This violates both unique constraints on the path, either of which may be reported
+    with pytest.raises(IntegrityError, match=r'unique-version-(root-)?path'):
+        AssetPath.objects.create(version=version, path=ROOT_PATH, asset=None)
+
+
+@pytest.mark.django_db
+def test_asset_path_search_asset_paths_only_slashes(ingested_asset):
+    version = ingested_asset.versions.first()
+
+    # A query of only slashes must not resolve to the root asset path
+    assert search_asset_paths('/', version) is None
 
 
 @pytest.mark.django_db

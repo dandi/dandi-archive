@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 from django.db import transaction
 
+from dandiapi.api.asset_paths import create_root_path
+
 if TYPE_CHECKING:
     from datetime import date
 
@@ -58,6 +60,7 @@ def _create_dandiset(
         )
         draft_version.full_clean(validate_constraints=False)
         draft_version.save()
+        create_root_path(draft_version)
 
     return dandiset, draft_version
 

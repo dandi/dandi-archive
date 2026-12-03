@@ -1597,7 +1597,7 @@ def test_dandiset_list_order_size(api_client, asset_factory):
     api_client.force_authenticate(user=user)
     dandisets: list[Dandiset] = [DraftVersionFactory.create().dandiset for _ in range(3)]
 
-    # Create root asset path for each dandiset in varying size
+    # Create a top level asset path for each dandiset in varying size
     for i, ds in enumerate(dandisets):
         asset = asset_factory(blob__size=100 * i)
         add_asset_paths(asset=asset, version=ds.draft_version)

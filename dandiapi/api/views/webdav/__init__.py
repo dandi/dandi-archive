@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view
 from rest_framework.exceptions import NotFound, PermissionDenied
 
 from dandiapi.api.asset_paths import get_path_children
-from dandiapi.api.models.asset_paths import AssetPath
+from dandiapi.api.models.asset_paths import ROOT_PATH, AssetPath
 from dandiapi.api.models.version import Version
 from dandiapi.api.services.permissions.dandiset import is_dandiset_owner
 from dandiapi.api.views.common import PAGINATION_PARAMS
@@ -31,9 +31,12 @@ def get_atpath_queryset(*, version: Version, path: str, children: bool) -> Query
         .order_by('path')
     )
 
-    # Handle root path case explicitly
-    if path == '':
-        return qs.exclude(path__contains='/') if children else qs.none()
+    # Handle root path case explicitly. The root asset path itself is never returned,
+    # and filtering by path is used over its relations to preserve the queryset type.
+    if path == ROOT_PATH:
+        if not children:
+            return qs.none()
+        return qs.exclude(path=ROOT_PATH).exclude(path__contains='/')
 
     # Perform path filter
     qs = qs.filter(path=path)
