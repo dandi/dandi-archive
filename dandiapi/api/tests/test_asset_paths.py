@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import threading
-import time
-
 from dandischema.consts import DANDI_SCHEMA_VERSION
-from django.db import connections, transaction
+from django.db import connection
 from django.db.models import Q, QuerySet
+from django.test.utils import CaptureQueriesContext
 import pytest
 
-from dandiapi.api import asset_paths
 from dandiapi.api.asset_paths import (
     add_asset_paths,
     add_version_asset_paths,
@@ -374,6 +371,23 @@ def test_asset_path_version_totals_add_delete(asset_factory, asset_blob_factory)
 
 
 @pytest.mark.django_db
+def test_asset_path_add_asset_paths_list(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    assets: list[Asset] = [
+        asset_factory(path='foo/bar.txt', blob=asset_blob_factory(size=128)),
+        asset_factory(path='foo/baz.txt', blob=asset_blob_factory(size=256)),
+    ]
+    version.assets.add(*assets)
+
+    add_asset_paths(assets, version)
+
+    folder = AssetPath.objects.get(version=version, path='foo')
+    assert (folder.aggregate_files, folder.aggregate_size) == (2, 384)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+
+@pytest.mark.django_db
 def test_asset_path_version_totals_separate_versions(asset_factory, asset_blob_factory):
     version1: Version = DraftVersionFactory.create()
     version2: Version = DraftVersionFactory.create()
@@ -470,75 +484,31 @@ def test_asset_path_version_totals_zarr(zarr_archive_factory, draft_asset_factor
     assert (version.asset_count, version.size) == (0, 0)
 
 
-@pytest.mark.django_db(transaction=True)
-def test_asset_path_zarr_paths_concurrent_add_asset(
-    zarr_archive_factory, draft_asset_factory, asset_blob_factory, mocker
-):
-    """Ensure that modifying the paths of a zarr can't deadlock with adding an asset."""
+@pytest.mark.django_db
+def test_asset_path_zarr_paths_update_version_last(zarr_archive_factory, draft_asset_factory):
+    """
+    Ensure that the version is only updated once all the paths of a zarr have been modified.
+
+    Modifying further asset paths after the version is updated can deadlock with an asset being
+    added to the same version, as that modifies its own paths and then waits on the version.
+    """
     version: Version = DraftVersionFactory.create()
     zarr = zarr_archive_factory(dandiset=version.dandiset, size=100)
-    zarr_assets = [
-        draft_asset_factory(path=f'{folder}/data.zarr', blob=None, zarr=zarr)
-        for folder in ['a', 'b']
-    ]
-    new_assets = {
-        folder: draft_asset_factory(path=f'{folder}/file.nwb', blob=asset_blob_factory(size=10))
-        for folder in ['a', 'b']
-    }
-    version.assets.add(*zarr_assets, *new_assets.values())
-    add_zarr_paths(zarr)
+    for path in ['a/data.zarr', 'b/data.zarr']:
+        version.assets.add(draft_asset_factory(path=path, blob=None, zarr=zarr))
 
-    # Pause after the paths of the first zarr asset are deleted, to allow an asset to be added
-    # to the folder of the other zarr asset, before its paths are deleted as well. This would
-    # deadlock if the version had been updated along with the paths of the first zarr asset, as
-    # adding the asset would then wait on the version, while holding the folder which is needed
-    # to delete the paths of the other zarr asset.
-    deleted_folders: list[str] = []
-    first_deleted = threading.Event()
-    original_delete_asset_paths = asset_paths._delete_asset_paths
+    for modify_zarr_paths in [add_zarr_paths, delete_zarr_paths]:
+        with CaptureQueriesContext(connection) as context:
+            modify_zarr_paths(zarr)
 
-    def delete_asset_paths_and_pause(asset: Asset, version: Version):
-        result = original_delete_asset_paths(asset, version)
-        deleted_folders.append(asset.path.split('/')[0])
-        if not first_deleted.is_set():
-            first_deleted.set()
-            time.sleep(0.5)
-        return result
-
-    mocker.patch.object(
-        asset_paths, '_delete_asset_paths', side_effect=delete_asset_paths_and_pause
-    )
-
-    def modify_zarr_paths():
-        # As is done when a zarr is ingested
-        with transaction.atomic():
-            delete_zarr_paths(zarr)
-            add_zarr_paths(zarr)
-
-    def add_asset():
-        assert first_deleted.wait(timeout=10)
-        other_folder = 'b' if deleted_folders[0] == 'a' else 'a'
-        add_asset_paths(new_assets[other_folder], version)
-
-    errors: list[Exception] = []
-
-    def run(function):
-        try:
-            function()
-        except Exception as e:  # noqa: BLE001
-            errors.append(e)
-        finally:
-            connections.close_all()
-
-    threads = [threading.Thread(target=run, args=[fn]) for fn in [modify_zarr_paths, add_asset]]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=30)
-
-    assert not errors
-    version.refresh_from_db()
-    assert (version.asset_count, version.size) == (3, 210)
+        writes = [
+            query['sql']
+            for query in context.captured_queries
+            if query['sql'].startswith(('INSERT', 'UPDATE', 'DELETE'))
+        ]
+        is_version_update = [sql.startswith('UPDATE "api_version"') for sql in writes]
+        assert any(is_version_update)
+        assert all(is_version_update[is_version_update.index(True) :])
 
 
 @pytest.mark.django_db

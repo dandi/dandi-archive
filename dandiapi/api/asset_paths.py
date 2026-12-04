@@ -183,84 +183,33 @@ def insert_asset_paths(asset: Asset, version: Version):
     return leaf
 
 
-def _add_asset_paths(asset: Asset, version: Version) -> tuple[int, int]:
-    """
-    Add the paths of an asset to a version.
+@transaction.atomic
+def add_asset_paths(assets: Asset | list[Asset], version: Version):
+    """Add the paths of an asset, or of many assets, to a version, in one atomic operation."""
+    if not isinstance(assets, list):
+        assets = [assets]
 
-    Returns the resulting change to the file count and size of the version. The caller must apply
-    these to the totals of the version, once it has finished modifying asset paths.
-    """
-    leaf = insert_asset_paths(asset, version)
+    # Insert the paths of every asset, keeping only those which haven't been counted yet
+    leaves = [insert_asset_paths(asset, version) for asset in assets]
+    leaves = [leaf for leaf in leaves if leaf.aggregate_files == 0]
 
-    # Only increment if it hasn't been performed yet
-    if leaf.aggregate_files == 1:
-        return 0, 0
+    # Increment the size and file count of each leaf path and all of its ancestors
+    for leaf in leaves:
+        parent_ids = AssetPathRelation.objects.filter(child=leaf).values('parent_id')
+        AssetPath.objects.filter(id__in=parent_ids).update(
+            aggregate_size=F('aggregate_size') + leaf.asset.size,
+            aggregate_files=F('aggregate_files') + 1,
+        )
 
-    # Increment the size and file count of all parent paths.
-    # Get all relations (including leaf node)
-    parent_ids = (
-        AssetPathRelation.objects.filter(child=leaf)
-        .distinct('parent')
-        .values_list('parent', flat=True)
-    )
-
-    # Update size + file count
-    AssetPath.objects.filter(id__in=parent_ids).update(
-        aggregate_size=F('aggregate_size') + leaf.asset.size,
-        aggregate_files=F('aggregate_files') + 1,
-    )
-
-    return 1, leaf.asset.size
-
-
-def _delete_asset_paths(asset: Asset, version: Version) -> tuple[int, int]:
-    """
-    Delete the paths of an asset from a version.
-
-    Returns the resulting change to the file count and size of the version, which are negative.
-    The caller must apply these to the totals of the version, once it has finished modifying asset
-    paths.
-    """
-    leaf: AssetPath | None = AssetPath.objects.filter(asset=asset, version=version).first()
-    if leaf is None:
-        return 0, 0
-
-    # Fetch ancestors. Materialize the IDs now, as the relation rows backing this queryset are
-    # cascade-deleted below, and they're needed afterwards to scope the delete.
-    ancestor_ids = list(
-        AssetPathRelation.objects.filter(child=leaf)
-        .distinct('parent')
-        .values_list('parent', flat=True)
-    )
-
-    # Get the previously computed size of the leaf node, not the current asset size,
-    # in case the size of the AssetBlob/ZarrArchive that it points to has changed
-    leaf_size = leaf.aggregate_size
-
-    # Update parents.
-    AssetPath.objects.filter(id__in=ancestor_ids).update(
-        aggregate_size=F('aggregate_size') - leaf_size,
-        aggregate_files=F('aggregate_files') - 1,
-    )
-
-    # An asset path always links to itself, so the above update should have
-    # decremented the size and file number of the leaf asset path to zero.
-    leaf.refresh_from_db()
-    if leaf.aggregate_size != 0:
-        raise RuntimeError('Remaining non-zero aggregate_size')
-    if leaf.aggregate_files != 0:
-        raise RuntimeError('Remaining non-zero aggregate_files')
-
-    # Delete leaf node and any other now empty asset paths. Only the leaf and its
-    # ancestors can have reached zero, so restrict the delete to those rows.
-    AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).delete()
-
-    return -1, -leaf_size
+    _update_version_totals(version, files=len(leaves), size=sum(leaf.asset.size for leaf in leaves))
 
 
 @transaction.atomic
-def delete_asset_paths_many(assets: list[Asset], version: Version):
-    """Delete the paths of many assets from a version, in one atomic operation."""
+def delete_asset_paths(assets: Asset | list[Asset], version: Version):
+    """Delete the paths of an asset, or of many assets, from a version, in one atomic operation."""
+    if not isinstance(assets, list):
+        assets = [assets]
+
     leaf_ids = list(
         AssetPath.objects.filter(asset__in=assets, version=version).values_list('id', flat=True)
     )
@@ -308,18 +257,6 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
 
 
 @transaction.atomic
-def add_asset_paths(asset: Asset, version: Version):
-    files, size = _add_asset_paths(asset, version)
-    _update_version_totals(version, files=files, size=size)
-
-
-@transaction.atomic
-def delete_asset_paths(asset: Asset, version: Version):
-    files, size = _delete_asset_paths(asset, version)
-    _update_version_totals(version, files=files, size=size)
-
-
-@transaction.atomic
 def add_version_asset_paths(version: Version):
     """Add every asset from a version."""
     # Just insert the asset paths, don't do aggregation yet (see below)
@@ -353,27 +290,15 @@ def add_version_asset_paths(version: Version):
 def add_zarr_paths(zarr: ZarrArchive):
     """Add all asset paths that are associated with a zarr."""
     # Only act on draft assets/versions
-    changes = [
-        (version, *_add_asset_paths(asset, version))
-        for asset in zarr.assets.filter(published=False).iterator()
-        for version in asset.versions.filter(version='draft').iterator()
-    ]
-
-    # Only update the versions once the paths of every asset have been added
-    for version, files, size in changes:
-        _update_version_totals(version, files=files, size=size)
+    assets = zarr.assets.filter(published=False)
+    for version in Version.objects.filter(version='draft', id__in=assets.values('versions')):
+        add_asset_paths(list(assets.filter(versions=version)), version)
 
 
 @transaction.atomic
 def delete_zarr_paths(zarr: ZarrArchive):
     """Remove all asset paths that are associated with a zarr."""
     # Only act on draft assets/versions
-    changes = [
-        (version, *_delete_asset_paths(asset, version))
-        for asset in zarr.assets.filter(published=False).iterator()
-        for version in asset.versions.filter(version='draft').iterator()
-    ]
-
-    # Only update the versions once the paths of every asset have been deleted
-    for version, files, size in changes:
-        _update_version_totals(version, files=files, size=size)
+    assets = zarr.assets.filter(published=False)
+    for version in Version.objects.filter(version='draft', id__in=assets.values('versions')):
+        delete_asset_paths(list(assets.filter(versions=version)), version)
