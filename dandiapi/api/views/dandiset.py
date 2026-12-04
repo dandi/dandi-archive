@@ -296,7 +296,7 @@ class DandisetViewSet(ReadOnlyModelViewSet):
         # Create a map from dandiset IDs to their draft and published versions
         dandisets_to_versions = {}
 
-        # Annotate and store all draft versions
+        # Store all draft versions
         drafts = relevant_versions.filter(version='draft')
         for version in drafts:
             dandisets_to_versions[version.dandiset_id] = {
