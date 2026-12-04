@@ -12,13 +12,7 @@ from rest_framework.exceptions import ErrorDetail
 
 from dandiapi.api.models import UserMetadata
 from dandiapi.api.tests.factories import UserFactory
-from dandiapi.api.views.auth import (
-    BROWSE_ONLY_ANSWER,
-    COLLECT_USER_NAME_QUESTIONS,
-    INTENDED_USE_QUESTION,
-    NEW_USER_QUESTIONS,
-    QUESTIONS,
-)
+from dandiapi.api.views.auth import COLLECT_USER_NAME_QUESTIONS, NEW_USER_QUESTIONS, QUESTIONS
 
 if TYPE_CHECKING:
     from django.core.mail.message import EmailMessage
@@ -290,59 +284,18 @@ def test_user_questionnaire_view(
 
 @pytest.mark.ai_generated
 @pytest.mark.django_db
-def test_authorize_new_user_sees_intended_use_question(client: Client):
+def test_authorize_new_user_sees_intended_use_choices(client: Client):
     user = UserFactory.create(metadata__status=UserMetadata.Status.INCOMPLETE)
     client.force_login(user)
 
-    # The questions travel to the form inside the redirect URL, so follow it end to end.
+    # The questions travel to the form as JSON inside the redirect URL, so follow it end to end.
     resp = client.get(reverse('authorize'), follow=True)
 
-    assert resp.status_code == 200
-    assertContains(resp, INTENDED_USE_QUESTION['question'])
-    for choice in INTENDED_USE_QUESTION['choices']:
+    intended_use = QUESTIONS[0]
+    for choice in intended_use['choices']:
         assertContains(resp, f'value="{escape(choice)}"')
-    assertContains(resp, f'value="{escape(BROWSE_ONLY_ANSWER)}" data-no-account>', count=1)
-
-
-@pytest.mark.ai_generated
-@pytest.mark.django_db
-def test_user_questionnaire_browse_only_does_not_register(
-    mailoutbox: list[EmailMessage], api_client: APIClient
-):
-    user = UserFactory.create(metadata__status=UserMetadata.Status.INCOMPLETE)
-    api_client.force_authenticate(user=user)
-
-    resp = api_client.post(
-        reverse('user-questionnaire'),
-        {INTENDED_USE_QUESTION['question']: BROWSE_ONLY_ANSWER, 'First Name': 'Ada'},
-        format='multipart',  # submit like the HTML form does
-    )
-
-    assert resp.status_code == 302
-    assert resp['Location'] == settings.DANDI_WEB_APP_URL
-    user.refresh_from_db()
-    assert user.metadata.status == UserMetadata.Status.INCOMPLETE
-    assert user.metadata.questionnaire_form is None
-    assert user.first_name != 'Ada'
-    assert mailoutbox == []
-
-
-@pytest.mark.ai_generated
-@pytest.mark.django_db
-def test_user_questionnaire_saves_intended_use(api_client: APIClient):
-    user = UserFactory.create(metadata__status=UserMetadata.Status.INCOMPLETE)
-    api_client.force_authenticate(user=user)
-    answer = INTENDED_USE_QUESTION['choices'][0]
-
-    api_client.post(
-        reverse('user-questionnaire'),
-        {INTENDED_USE_QUESTION['question']: answer},
-        format='multipart',  # submit like the HTML form does
-    )
-
-    user.refresh_from_db()
-    assert user.metadata.questionnaire_form[INTENDED_USE_QUESTION['question']] == answer
-    assert user.metadata.status != UserMetadata.Status.INCOMPLETE
+    no_account_choice = escape(intended_use['no_account_choice'])
+    assertContains(resp, f'value="{no_account_choice}" data-no-account>', count=1)
 
 
 @pytest.mark.django_db

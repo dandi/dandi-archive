@@ -1,6 +1,12 @@
 {% extends 'api/account/base.html' %}
 
 {% block body %}
+  <style>
+    /* Picking the "no account needed" answer swaps the rest of the form for a message. */
+    #no-account-message { display: none; }
+    form:has([data-no-account]:checked) #no-account-message { display: block; }
+    form:has([data-no-account]:checked) .signup-only { display: none; }
+  </style>
   <h5>Welcome to DANDI! Please take a moment to fill out this form.</h5>
   <h6><b>Note:</b> No account is necessary to access public data!</h6>
   <form method="POST" class="col s12">
@@ -9,50 +15,43 @@
     <div class="row">
       <div class="col m6 offset-m3 s12">
         {% for question in questions %}
-          {% if question.type == 'choice' %}
-            <fieldset class="left-align" style="border: none; margin: 2rem 0 0; padding: 0;">
-              <legend class="grey-text text-darken-2">{{ question.question }}</legend>
-              {% for choice in question.choices %}
-                <p>
-                  <label>
-                    <input class="with-gap choice" name="{{ question.question }}" type="radio" value="{{ choice }}"{% if choice == question.no_account_choice %} data-no-account{% endif %}>
-                    <span class="grey-text text-darken-4">{{ choice }}</span>
-                  </label>
-                </p>
-              {% endfor %}
-            </fieldset>
+          {% if question.choices %}
+          <fieldset class="left-align" style="border: none; margin: 2rem 0 0; padding: 0;">
+            <legend class="grey-text text-darken-2">{{ question.question }}</legend>
+            {% for choice in question.choices %}
+              <p><label>
+                <input class="with-gap" name="{{ question.question }}" type="radio" required value="{{ choice }}"{% if choice == question.no_account_choice %} data-no-account{% endif %}>
+                <span class="grey-text text-darken-4">{{ choice }}</span>
+              </label></p>
+            {% endfor %}
+          </fieldset>
           {% else %}
-            <div class="input-field signup-only">
-              <input id="{{ question.question }}" name="{{ question.question }}" type="text" data-length="{{ question.max_length }}" class="validate">
-              <label class="active" for="{{ question.question }}">{{ question.question }}</label>
-            </div>
+          <div class="input-field signup-only">
+            <input id="{{ question.question }}" name="{{ question.question }}" type="text" data-length="{{ question.max_length }}" class="validate">
+            <label class="active" for="{{ question.question }}">{{ question.question }}</label>
+          </div>
           {% endif %}
         {% endfor %}
         {% for name, value in query_params.items %}
           <input type="hidden" name="{{ name }}" value="{{ value }}">
         {% endfor %}
 
-        <div id="no-account-message" class="card-panel blue lighten-5 left-align" hidden>
+        <div id="no-account-message" class="card-panel blue lighten-5 left-align">
           <p style="margin-top: 0;"><b>You don't need an account for that.</b></p>
-          <p>
-            Anyone can search, view, and download public datasets on DANDI without signing up.
-            An account is only needed to upload or manage data.
-          </p>
+          <p>Anyone can search, view, and download public datasets on DANDI without signing up.</p>
           <a href="{{ dandi_web_app_url }}" class="btn blue">Explore public data</a>
         </div>
 
         <div class="signup-only">
-          <div>
-            <b><i>
-                Please note that users can freely search, view, and download public datasets without an account!
-            </b></i>
-          </div>
-
-          <button id="btn" class="btn waves-effect waves-light blue" type="submit" disabled>
-            <span>Submit</span>
-            <i class="material-icons right">send</i>
-          </button>
+          <b><i>
+              Please note that users can freely search, view, and download public datasets without an account!
+          </b></i>
         </div>
+
+        <button id="btn" class="btn waves-effect waves-light blue signup-only" type="submit" disabled>
+          <span>Submit</span>
+          <i class="material-icons right">send</i>
+        </button>
       </div>
     </div>
   </form>
@@ -61,36 +60,27 @@
   </div>
 
   <script>
+    // Length validation
     document.addEventListener('DOMContentLoaded', () => {
-      const textInputs = Array.from(document.querySelectorAll('.validate'));
-      const choiceInputs = Array.from(document.querySelectorAll('input.choice'));
-      const choiceGroups = new Set(choiceInputs.map((input) => input.name));
+      const elems = document.querySelectorAll('.validate');
+      elems.forEach((elem) => {
+        M.CharacterCounter.init(elem); // init character counter for each text box
+        elem.addEventListener('keyup', (e) => {
+          // List of CSS classes on each input element. Materialize CSS will automatically assign
+          // the 'invalid' class to any input that exceeds it's max data-length.
+          const classList = Array.from(elems).map(elem => elem.classList).reduce((a, b) => [...a, ...b], []);
 
-      const update = () => {
-        // Materialize CSS will automatically assign the 'invalid' class to any input that
-        // exceeds its max data-length.
-        const tooLong = textInputs.some((input) => input.classList.contains('invalid'));
-        const blank = textInputs.some((input) => input.value.length === 0);
+          // List of lengths of each input, used to ensure no inputs are blank
+          const inputLengths = Array.from(elems).map(elem => elem.value.length);
 
-        const checked = choiceInputs.filter((input) => input.checked);
-        const unanswered = checked.length < choiceGroups.size;
-
-        // Picking a "no account needed" answer swaps the rest of the form for a message
-        // pointing back to the public archive.
-        const noAccountNeeded = checked.some((input) => input.hasAttribute('data-no-account'));
-        document.getElementById('no-account-message').hidden = !noAccountNeeded;
-        document.querySelectorAll('.signup-only').forEach((elem) => {
-          elem.hidden = noAccountNeeded;
+          // Disable submit button if any inputs exceed their max lengths OR are empty
+          if (classList.includes('invalid') || inputLengths.includes(0)) {
+            document.getElementById('btn').setAttribute('disabled', true);
+          } else {
+            document.getElementById('btn').removeAttribute('disabled');
+          }
         });
-
-        document.getElementById('btn').disabled = tooLong || blank || unanswered || noAccountNeeded;
-      };
-
-      textInputs.forEach((input) => {
-        M.CharacterCounter.init(input); // init character counter for each text box
-        input.addEventListener('input', update);
       });
-      choiceInputs.forEach((input) => input.addEventListener('change', update));
     });
   </script>
 
