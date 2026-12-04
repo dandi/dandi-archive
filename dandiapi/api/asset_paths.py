@@ -103,6 +103,28 @@ def _update_version_totals(version: Version, *, files: int, size: int):
     )
 
 
+@transaction.atomic
+def reset_version_totals(version: Version) -> bool:
+    """
+    Set the totals stored on a version to the sum of its root paths.
+
+    The totals of the provided version instance are updated as well. Returns whether the stored
+    totals were changed.
+    """
+    # Lock the version before reading its paths. Every change to the asset paths of a version
+    # updates the version last, so any change still in progress will apply itself to the totals
+    # after this, and any change that has finished is included in the sums below.
+    stored = Version.objects.select_for_update().values('asset_count', 'size').get(id=version.id)
+    totals = get_root_paths(version).aggregate(
+        asset_count=Coalesce(Sum('aggregate_files'), 0), size=Coalesce(Sum('aggregate_size'), 0)
+    )
+    Version.objects.filter(id=version.id).update(**totals)
+    version.asset_count = totals['asset_count']
+    version.size = totals['size']
+
+    return stored != totals
+
+
 def insert_asset_paths(asset: Asset, version: Version):
     """Add all intermediate paths from an asset and link them together."""
     try:
@@ -313,12 +335,7 @@ def add_version_asset_paths(version: Version):
     # Set the totals of the version to the sum of its root paths, which now account for
     # everything within it. These are set outright instead of incremented, so that this remains
     # correct if some paths had already been added.
-    totals = get_root_paths(version).aggregate(
-        files=Coalesce(Sum('aggregate_files'), 0), size=Coalesce(Sum('aggregate_size'), 0)
-    )
-    Version.objects.filter(id=version.id).update(asset_count=totals['files'], size=totals['size'])
-    version.asset_count = totals['files']
-    version.size = totals['size']
+    reset_version_totals(version)
 
 
 @transaction.atomic

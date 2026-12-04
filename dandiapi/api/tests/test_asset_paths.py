@@ -10,6 +10,7 @@ from dandiapi.api.asset_paths import (
     delete_asset_paths,
     extract_paths,
     get_root_paths,
+    reset_version_totals,
     search_asset_paths,
     update_asset_paths,
 )
@@ -456,6 +457,39 @@ def test_asset_path_version_totals_not_overwritten_by_save(asset_factory, asset_
 
     # The last save was of all fields, so the name must have been saved
     assert version.name == 'Saved with None'
+
+
+@pytest.mark.django_db
+def test_asset_path_reset_version_totals(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    for path, size in [('foo/bar.txt', 128), ('baz.txt', 256)]:
+        asset: Asset = asset_factory(path=path, blob=asset_blob_factory(size=size))
+        version.assets.add(asset)
+        add_asset_paths(asset, version)
+
+    # Nothing changes if the totals are already correct
+    assert not reset_version_totals(version)
+    assert (version.asset_count, version.size) == (2, 384)
+
+    # Incorrect totals are set back to the sum of the asset paths, in both directions
+    for asset_count, size in [(0, 0), (5, 1000)]:
+        Version.objects.filter(id=version.id).update(asset_count=asset_count, size=size)
+
+        assert reset_version_totals(version)
+        assert (version.asset_count, version.size) == (2, 384)
+        version.refresh_from_db()
+        assert (version.asset_count, version.size) == (2, 384)
+
+
+@pytest.mark.django_db
+def test_asset_path_reset_version_totals_no_paths():
+    # A version with no asset paths at all must be set back to zero
+    version: Version = DraftVersionFactory.create()
+    Version.objects.filter(id=version.id).update(asset_count=5, size=1000)
+
+    assert reset_version_totals(version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (0, 0)
 
 
 @pytest.mark.django_db
