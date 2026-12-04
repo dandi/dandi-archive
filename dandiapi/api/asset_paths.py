@@ -96,7 +96,15 @@ def _update_version_totals(version: Version, *, files: int, size: int):
 
     Negative values subtract. The update is performed in the database, relative to the current
     values, so the totals of the provided version instance are not updated.
+
+    This must be the last thing an operation does, after it has modified all of its asset paths.
+    Every change to the assets of a version waits on this row, so it should be locked as briefly as
+    possible. Modifying further asset paths afterwards can also deadlock with another operation,
+    which has modified those paths and is now waiting on this row.
     """
+    if files == 0 and size == 0:
+        return
+
     Version.objects.filter(id=version.id).update(
         asset_count=F('asset_count') + files,
         size=F('size') + size,
@@ -175,12 +183,18 @@ def insert_asset_paths(asset: Asset, version: Version):
     return leaf
 
 
-def _add_asset_paths(asset: Asset, version: Version):
+def _add_asset_paths(asset: Asset, version: Version) -> tuple[int, int]:
+    """
+    Add the paths of an asset to a version.
+
+    Returns the resulting change to the file count and size of the version. The caller must apply
+    these to the totals of the version, once it has finished modifying asset paths.
+    """
     leaf = insert_asset_paths(asset, version)
 
     # Only increment if it hasn't been performed yet
     if leaf.aggregate_files == 1:
-        return
+        return 0, 0
 
     # Increment the size and file count of all parent paths.
     # Get all relations (including leaf node)
@@ -196,15 +210,20 @@ def _add_asset_paths(asset: Asset, version: Version):
         aggregate_files=F('aggregate_files') + 1,
     )
 
-    # Apply the same increment to the totals of the version. This is done last, as every change
-    # to the assets of a version waits on this row, so it should be locked as briefly as possible.
-    _update_version_totals(version, files=1, size=leaf.asset.size)
+    return 1, leaf.asset.size
 
 
-def _delete_asset_paths(asset: Asset, version: Version):
+def _delete_asset_paths(asset: Asset, version: Version) -> tuple[int, int]:
+    """
+    Delete the paths of an asset from a version.
+
+    Returns the resulting change to the file count and size of the version, which are negative.
+    The caller must apply these to the totals of the version, once it has finished modifying asset
+    paths.
+    """
     leaf: AssetPath | None = AssetPath.objects.filter(asset=asset, version=version).first()
     if leaf is None:
-        return
+        return 0, 0
 
     # Fetch ancestors. Materialize the IDs now, as the relation rows backing this queryset are
     # cascade-deleted below, and they're needed afterwards to scope the delete.
@@ -236,9 +255,7 @@ def _delete_asset_paths(asset: Asset, version: Version):
     # ancestors can have reached zero, so restrict the delete to those rows.
     AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).delete()
 
-    # Apply the same decrement to the totals of the version, which is done last for the same
-    # reason as when adding an asset path.
-    _update_version_totals(version, files=-1, size=-leaf_size)
+    return -1, -leaf_size
 
 
 @transaction.atomic
@@ -287,19 +304,19 @@ def delete_asset_paths_many(assets: list[Asset], version: Version):
     # Delete leaf nodes and any other ancestor paths with no contained files
     AssetPath.objects.filter(id__in=ancestor_ids, aggregate_files=0).delete()
 
-    # Apply the same decrement to the totals of the version, which is done last for the same
-    # reason as when adding an asset path.
     _update_version_totals(version, files=-len(leaf_ids), size=-leaf_size)
 
 
 @transaction.atomic
 def add_asset_paths(asset: Asset, version: Version):
-    _add_asset_paths(asset, version)
+    files, size = _add_asset_paths(asset, version)
+    _update_version_totals(version, files=files, size=size)
 
 
 @transaction.atomic
 def delete_asset_paths(asset: Asset, version: Version):
-    _delete_asset_paths(asset, version)
+    files, size = _delete_asset_paths(asset, version)
+    _update_version_totals(version, files=files, size=size)
 
 
 @transaction.atomic
@@ -336,15 +353,27 @@ def add_version_asset_paths(version: Version):
 def add_zarr_paths(zarr: ZarrArchive):
     """Add all asset paths that are associated with a zarr."""
     # Only act on draft assets/versions
-    for asset in zarr.assets.filter(published=False).iterator():
-        for version in asset.versions.filter(version='draft').iterator():
-            _add_asset_paths(asset, version)
+    changes = [
+        (version, *_add_asset_paths(asset, version))
+        for asset in zarr.assets.filter(published=False).iterator()
+        for version in asset.versions.filter(version='draft').iterator()
+    ]
+
+    # Only update the versions once the paths of every asset have been added
+    for version, files, size in changes:
+        _update_version_totals(version, files=files, size=size)
 
 
 @transaction.atomic
 def delete_zarr_paths(zarr: ZarrArchive):
     """Remove all asset paths that are associated with a zarr."""
     # Only act on draft assets/versions
-    for asset in zarr.assets.filter(published=False).iterator():
-        for version in asset.versions.filter(version='draft').iterator():
-            _delete_asset_paths(asset, version)
+    changes = [
+        (version, *_delete_asset_paths(asset, version))
+        for asset in zarr.assets.filter(published=False).iterator()
+        for version in asset.versions.filter(version='draft').iterator()
+    ]
+
+    # Only update the versions once the paths of every asset have been deleted
+    for version, files, size in changes:
+        _update_version_totals(version, files=files, size=size)
