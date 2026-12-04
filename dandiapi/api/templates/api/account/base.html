@@ -12,12 +12,15 @@
   <title>DANDI Archive</title>
 
   <style>
+    /* Center the content vertically when it fits, and let it scroll when it doesn't. */
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
     .container {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      -webkit-transform: translate(-50%, -50%);
-      transform: translate(-50%, -50%);
+      margin: auto;
+      padding: 2rem 0;
     }
     .input-field {
       margin-top: 10%;

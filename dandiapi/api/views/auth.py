@@ -44,9 +44,34 @@ def auth_token_view(request: AuthenticatedRequest) -> HttpResponseBase:
     return Response(token.key)
 
 
-QUESTIONS = [
+# Browsing and downloading public data doesn't need an account. New users who pick this
+# answer are told so and can't submit the form, so they never become pending users.
+# Questions reach the form as raw JSON in a redirect URL (see `authorize_view`), so keep
+# '&', '#' and '+' out of question and choice text.
+BROWSE_ONLY_ANSWER = 'Browse or download public data only'
+
+INTENDED_USE_QUESTION = {
+    'question': 'What do you want to do on DANDI?',
+    'type': 'choice',
+    'choices': [
+        'Upload or manage data',
+        "Access an embargoed Dandiset I'm an owner of",
+        'Star Dandisets or contact their owners',
+        BROWSE_ONLY_ANSWER,
+        'Something else',
+    ],
+    'no_account_choice': BROWSE_ONLY_ANSWER,
+    'max_length': 100,
+}
+
+NAME_QUESTIONS = [
     {'question': 'First Name', 'max_length': 100},
     {'question': 'Last Name', 'max_length': 100},
+]
+
+QUESTIONS = [
+    INTENDED_USE_QUESTION,
+    *NAME_QUESTIONS,
     {'question': 'Affiliation(s)', 'max_length': 1000},
     {'question': 'Lab/project website', 'max_length': 1000},
     {
@@ -59,7 +84,7 @@ QUESTIONS = [
 NEW_USER_QUESTIONS = QUESTIONS
 
 # questions for existing users who have no first/last name
-COLLECT_USER_NAME_QUESTIONS = QUESTIONS[:2]
+COLLECT_USER_NAME_QUESTIONS = NAME_QUESTIONS
 
 
 @require_http_methods(['GET'])
@@ -102,6 +127,11 @@ def user_questionnaire_form_view(request: AuthenticatedRequest) -> HttpResponse:
         # we can't use Django forms here because we're using a JSONField, so we have
         # to extract the request data manually
         req_body = request.POST.dict()
+
+        # The form won't submit this answer, but don't register the user if it arrives anyway.
+        if req_body.get(INTENDED_USE_QUESTION['question']) == BROWSE_ONLY_ANSWER:
+            return HttpResponseRedirect(settings.DANDI_WEB_APP_URL)
+
         user_metadata.questionnaire_form = {
             question['question']: req_body.get(question['question'])[: question['max_length']]
             if req_body.get(question['question']) is not None
