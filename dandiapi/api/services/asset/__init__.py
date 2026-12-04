@@ -8,7 +8,6 @@ from django.utils import timezone
 from dandiapi.api.asset_paths import (
     add_asset_paths,
     delete_asset_paths,
-    delete_asset_paths_many,
     get_conflicting_paths,
 )
 from dandiapi.api.models.asset import Asset, AssetBlob
@@ -248,7 +247,7 @@ def bulk_remove_assets_from_version(
         # Remove asset paths and the assets themselves from the version. Both of these are
         # performed for all assets at once, which is what makes this faster than deleting
         # each asset individually.
-        delete_asset_paths_many(assets, version)
+        delete_asset_paths(assets, version)
         version.assets.remove(*assets)
 
         # Trigger a version metadata validation, as saving the version might change the metadata.
