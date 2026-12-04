@@ -27,7 +27,9 @@ class AssetPath(models.Model):
                 condition=~(models.Q(path__endswith='/') | models.Q(path__startswith='/')),
                 name='consistent-slash',
             ),
+            # An asset can only exist once per version
             models.UniqueConstraint(fields=['asset', 'version'], name='unique-asset-version'),
+            # A path can only exist once per version
             models.UniqueConstraint(fields=['version', 'path'], name='unique-version-path'),
             # Ensure all leaf paths have at most 1 associated file
             models.CheckConstraint(
@@ -46,7 +48,12 @@ class AssetPath(models.Model):
 class AssetPathRelation(models.Model):
     # Give related name of child_links, because for any entry with parent=node,
     # all links from node.child_links have the form (parent=node, child=child_node)
-    parent = models.ForeignKey(AssetPath, related_name='child_links', on_delete=models.CASCADE)
+    parent = models.ForeignKey(
+        AssetPath,
+        related_name='child_links',
+        on_delete=models.CASCADE,
+        db_index=False,  # No index needed, since there are two others that make this one redundant
+    )
 
     # Give related name of parent_links, because for any entry with child=node,
     # all links from node.parent_links have the form (parent=parent_node, child=node)
@@ -58,6 +65,11 @@ class AssetPathRelation(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['parent', 'child'], name='unique-relationship'),
+        ]
+        indexes = [
+            # Used to find the children of a path at a specific depth, without
+            # needing to read every relation that the path is the parent of
+            models.Index(fields=['parent', 'depth']),
         ]
 
     def __str__(self) -> str:

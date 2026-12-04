@@ -1,18 +1,21 @@
 from __future__ import annotations
 
 from dandischema.consts import DANDI_SCHEMA_VERSION
+from django.db import connection
 from django.db.models import Q, QuerySet
+from django.test.utils import CaptureQueriesContext
 import pytest
 
 from dandiapi.api.asset_paths import (
     add_asset_paths,
     add_version_asset_paths,
+    add_zarr_paths,
     delete_asset_paths,
+    delete_zarr_paths,
     extract_paths,
     get_root_paths,
-    get_root_paths_many,
+    reset_version_totals,
     search_asset_paths,
-    update_asset_paths,
 )
 from dandiapi.api.models import Asset, AssetPath, Version
 from dandiapi.api.models.asset_paths import AssetPathRelation
@@ -158,6 +161,11 @@ def test_asset_path_add_version_asset_paths(asset_factory):
         .exists()
     )
 
+    # Check the totals of the version, both as returned and as stored
+    assert (version.asset_count, version.size) == (4, 400)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (4, 400)
+
 
 @pytest.mark.django_db
 def test_asset_path_add_version_asset_paths_idempotent(asset_factory):
@@ -180,6 +188,9 @@ def test_asset_path_add_version_asset_paths_idempotent(asset_factory):
         assert path.aggregate_files == 1
         assert path.asset is not None
         assert path.aggregate_size == path.asset.size
+
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (4, 400)
 
 
 @pytest.mark.django_db
@@ -224,34 +235,6 @@ def test_asset_path_delete_asset_idempotent(ingested_asset):
     # Try deleting twice, ensuring no error raised
     delete_asset_paths(asset, version)
     delete_asset_paths(asset, version)
-
-
-@pytest.mark.django_db
-def test_asset_path_update_asset(asset_factory):
-    # Create asset with version
-    version: Version = DraftVersionFactory.create()
-    old_asset: Asset = asset_factory(path='a/b.txt')
-    version.assets.add(old_asset)
-    add_asset_paths(old_asset, version)
-
-    # Create new asset
-    new_asset: Asset = asset_factory(path='c/d.txt')
-    version.assets.add(new_asset)
-    add_asset_paths(new_asset, version)
-
-    # Update asset (call twice to ensure idempotence)
-    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
-    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
-
-    # Assert none of old paths exist
-    old_paths = extract_paths(old_asset.path)
-    for path in old_paths:
-        assert not AssetPath.objects.filter(path=path, version=version).exists()
-
-    # Assert new paths exist
-    new_paths = extract_paths(new_asset.path)
-    for path in new_paths:
-        assert AssetPath.objects.filter(path=path, version=version).exists()
 
 
 @pytest.mark.django_db
@@ -346,25 +329,186 @@ def test_asset_path_get_root_paths(asset_factory):
 
 
 @pytest.mark.django_db
-def test_asset_path_get_root_paths_many(asset_factory):
-    version = DraftVersionFactory.create()
-    version.assets.add(asset_factory(path='a'))
-    version.assets.add(asset_factory(path='b/c'))
-    version.assets.add(asset_factory(path='d'))
-    version.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version)
+def test_asset_path_version_totals_add_delete(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='foo/bar.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='baz.txt', blob=asset_blob_factory(size=256))
+    version.assets.add(asset1)
+    version.assets.add(asset2)
 
-    version2 = DraftVersionFactory.create()
-    version2.assets.add(asset_factory(path='a'))
-    version2.assets.add(asset_factory(path='b/c'))
-    version2.assets.add(asset_factory(path='d'))
-    version2.assets.add(asset_factory(path='e/f/g'))
-    add_version_asset_paths(version2)
+    # A version starts out empty
+    assert (version.asset_count, version.size) == (0, 0)
 
-    # assert that the 4 root paths from each version are found
-    assert (
-        get_root_paths_many(Version.objects.filter(id__in=[version.id, version2.id])).count() == 8
-    )
+    # The version totals every asset within it, at any depth
+    add_asset_paths(asset1, version)
+    add_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+    # Adding the same asset again changes nothing
+    add_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+    delete_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 256)
+
+    # Deleting the same asset again changes nothing
+    delete_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 256)
+
+    delete_asset_paths(asset2, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (0, 0)
+    assert not AssetPath.objects.filter(version=version).exists()
+
+    # And it can be added to again
+    add_asset_paths(asset1, version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (1, 128)
+
+
+@pytest.mark.django_db
+def test_asset_path_add_asset_paths_list(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    assets: list[Asset] = [
+        asset_factory(path='foo/bar.txt', blob=asset_blob_factory(size=128)),
+        asset_factory(path='foo/baz.txt', blob=asset_blob_factory(size=256)),
+    ]
+    version.assets.add(*assets)
+
+    add_asset_paths(assets, version)
+
+    folder = AssetPath.objects.get(version=version, path='foo')
+    assert (folder.aggregate_files, folder.aggregate_size) == (2, 384)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 384)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_separate_versions(asset_factory, asset_blob_factory):
+    version1: Version = DraftVersionFactory.create()
+    version2: Version = DraftVersionFactory.create()
+    asset1: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=128))
+    asset2: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=256))
+    version1.assets.add(asset1)
+    version2.assets.add(asset2)
+    add_asset_paths(asset1, version1)
+    add_asset_paths(asset2, version2)
+
+    version1.refresh_from_db()
+    version2.refresh_from_db()
+    assert (version1.asset_count, version1.size) == (1, 128)
+    assert (version2.asset_count, version2.size) == (1, 256)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_not_overwritten_by_save(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    asset: Asset = asset_factory(path='a.txt', blob=asset_blob_factory(size=128))
+    version.assets.add(asset)
+
+    # This instance was loaded before the asset was added, so its totals are out of date
+    stale_version = Version.objects.get(id=version.id)
+    add_asset_paths(asset, version)
+    assert (stale_version.asset_count, stale_version.size) == (0, 0)
+
+    # Saving it must still save every other field, without overwriting the totals
+    stale_version.name = 'A new name'
+    stale_version.save()
+
+    version.refresh_from_db()
+    assert version.name == 'A new name'
+    assert (version.asset_count, version.size) == (1, 128)
+
+    # The same is true if the totals are explicitly requested, or if all fields are
+    for update_fields in (['name', 'asset_count', 'size'], ['asset_count', 'size'], None):
+        stale_version.name = f'Saved with {update_fields}'
+        stale_version.save(update_fields=update_fields)
+
+        version.refresh_from_db()
+        assert (version.asset_count, version.size) == (1, 128)
+
+    # The last save was of all fields, so the name must have been saved
+    assert version.name == 'Saved with None'
+
+
+@pytest.mark.django_db
+def test_asset_path_reset_version_totals(asset_factory, asset_blob_factory):
+    version: Version = DraftVersionFactory.create()
+    for path, size in [('foo/bar.txt', 128), ('baz.txt', 256)]:
+        asset: Asset = asset_factory(path=path, blob=asset_blob_factory(size=size))
+        version.assets.add(asset)
+        add_asset_paths(asset, version)
+
+    # Nothing changes if the totals are already correct
+    assert not reset_version_totals(version)
+    assert (version.asset_count, version.size) == (2, 384)
+
+    # Incorrect totals are set back to the sum of the asset paths, in both directions
+    for asset_count, size in [(0, 0), (5, 1000)]:
+        Version.objects.filter(id=version.id).update(asset_count=asset_count, size=size)
+
+        assert reset_version_totals(version)
+        assert (version.asset_count, version.size) == (2, 384)
+        version.refresh_from_db()
+        assert (version.asset_count, version.size) == (2, 384)
+
+
+@pytest.mark.django_db
+def test_asset_path_reset_version_totals_no_paths():
+    # A version with no asset paths at all must be set back to zero
+    version: Version = DraftVersionFactory.create()
+    Version.objects.filter(id=version.id).update(asset_count=5, size=1000)
+
+    assert reset_version_totals(version)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (0, 0)
+
+
+@pytest.mark.django_db
+def test_asset_path_version_totals_zarr(zarr_archive_factory, draft_asset_factory):
+    version: Version = DraftVersionFactory.create()
+    zarr = zarr_archive_factory(dandiset=version.dandiset, size=100)
+    for path in ['a/data.zarr', 'b/data.zarr']:
+        version.assets.add(draft_asset_factory(path=path, blob=None, zarr=zarr))
+
+    add_zarr_paths(zarr)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (2, 200)
+
+    delete_zarr_paths(zarr)
+    version.refresh_from_db()
+    assert (version.asset_count, version.size) == (0, 0)
+
+
+@pytest.mark.django_db
+def test_asset_path_zarr_paths_update_version_last(zarr_archive_factory, draft_asset_factory):
+    """
+    Ensure that the version is only updated once all the paths of a zarr have been modified.
+
+    Modifying further asset paths after the version is updated can deadlock with an asset being
+    added to the same version, as that modifies its own paths and then waits on the version.
+    """
+    version: Version = DraftVersionFactory.create()
+    zarr = zarr_archive_factory(dandiset=version.dandiset, size=100)
+    for path in ['a/data.zarr', 'b/data.zarr']:
+        version.assets.add(draft_asset_factory(path=path, blob=None, zarr=zarr))
+
+    for modify_zarr_paths in [add_zarr_paths, delete_zarr_paths]:
+        with CaptureQueriesContext(connection) as context:
+            modify_zarr_paths(zarr)
+
+        writes = [
+            query['sql']
+            for query in context.captured_queries
+            if query['sql'].startswith(('INSERT', 'UPDATE', 'DELETE'))
+        ]
+        is_version_update = [sql.startswith('UPDATE "api_version"') for sql in writes]
+        assert any(is_version_update)
+        assert all(is_version_update[is_version_update.index(True) :])
 
 
 @pytest.mark.django_db
