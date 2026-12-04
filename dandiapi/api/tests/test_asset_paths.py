@@ -12,7 +12,6 @@ from dandiapi.api.asset_paths import (
     get_root_paths,
     reset_version_totals,
     search_asset_paths,
-    update_asset_paths,
 )
 from dandiapi.api.models import Asset, AssetPath, Version
 from dandiapi.api.models.asset_paths import AssetPathRelation
@@ -235,34 +234,6 @@ def test_asset_path_delete_asset_idempotent(ingested_asset):
 
 
 @pytest.mark.django_db
-def test_asset_path_update_asset(asset_factory):
-    # Create asset with version
-    version: Version = DraftVersionFactory.create()
-    old_asset: Asset = asset_factory(path='a/b.txt')
-    version.assets.add(old_asset)
-    add_asset_paths(old_asset, version)
-
-    # Create new asset
-    new_asset: Asset = asset_factory(path='c/d.txt')
-    version.assets.add(new_asset)
-    add_asset_paths(new_asset, version)
-
-    # Update asset (call twice to ensure idempotence)
-    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
-    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
-
-    # Assert none of old paths exist
-    old_paths = extract_paths(old_asset.path)
-    for path in old_paths:
-        assert not AssetPath.objects.filter(path=path, version=version).exists()
-
-    # Assert new paths exist
-    new_paths = extract_paths(new_asset.path)
-    for path in new_paths:
-        assert AssetPath.objects.filter(path=path, version=version).exists()
-
-
-@pytest.mark.django_db
 def test_asset_path_delete_asset_shared_paths(asset_factory, asset_blob_factory):
     # Create asset with version
     version: Version = DraftVersionFactory.create()
@@ -393,22 +364,6 @@ def test_asset_path_version_totals_add_delete(asset_factory, asset_blob_factory)
     add_asset_paths(asset1, version)
     version.refresh_from_db()
     assert (version.asset_count, version.size) == (1, 128)
-
-
-@pytest.mark.django_db
-def test_asset_path_version_totals_update_asset(asset_factory, asset_blob_factory):
-    version: Version = DraftVersionFactory.create()
-    old_asset: Asset = asset_factory(path='a/b.txt', blob=asset_blob_factory(size=128))
-    new_asset: Asset = asset_factory(path='c.txt', blob=asset_blob_factory(size=256))
-    version.assets.add(old_asset)
-    add_asset_paths(old_asset, version)
-
-    version.assets.remove(old_asset)
-    version.assets.add(new_asset)
-    update_asset_paths(old_asset=old_asset, new_asset=new_asset, version=version)
-
-    version.refresh_from_db()
-    assert (version.asset_count, version.size) == (1, 256)
 
 
 @pytest.mark.django_db

@@ -303,12 +303,6 @@ def delete_asset_paths(asset: Asset, version: Version):
 
 
 @transaction.atomic
-def update_asset_paths(old_asset: Asset, new_asset: Asset, version: Version):
-    _delete_asset_paths(old_asset, version)
-    _add_asset_paths(new_asset, version)
-
-
-@transaction.atomic
 def add_version_asset_paths(version: Version):
     """Add every asset from a version."""
     # Just insert the asset paths, don't do aggregation yet (see below)
