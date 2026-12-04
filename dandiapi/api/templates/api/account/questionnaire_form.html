@@ -2,10 +2,11 @@
 
 {% block body %}
   <style>
-    /* Picking the "no account needed" answer swaps the rest of the form for a message. */
+    /* Show the rest of the form once an answer that needs an account is checked. If the only
+       answer checked needs no account, show a message instead. */
     #no-account-message { display: none; }
-    form:has([data-no-account]:checked) #no-account-message { display: block; }
-    form:has([data-no-account]:checked) .signup-only { display: none; }
+    form:has(.choice):not(:has(.choice:checked:not([data-no-account]))) .signup-only { display: none; }
+    form:has([data-no-account]:checked):not(:has(.choice:checked:not([data-no-account]))) #no-account-message { display: block; }
   </style>
   <h5>Welcome to DANDI! Please take a moment to fill out this form.</h5>
   <h6><b>Note:</b> No account is necessary to access public data!</h6>
@@ -17,10 +18,10 @@
         {% for question in questions %}
           {% if question.choices %}
           <fieldset class="left-align" style="border: none; margin: 2rem 0 0; padding: 0;">
-            <legend class="grey-text text-darken-2">{{ question.question }}</legend>
+            <legend class="grey-text text-darken-2">{{ question.question }} Check all that apply.</legend>
             {% for choice in question.choices %}
               <p><label>
-                <input class="with-gap" name="{{ question.question }}" type="radio" required value="{{ choice }}"{% if choice == question.no_account_choice %} data-no-account{% endif %}>
+                <input class="filled-in choice" name="{{ question.question }}" type="checkbox" value="{{ choice }}"{% if choice == question.no_account_choice %} data-no-account{% endif %}>
                 <span class="grey-text text-darken-4">{{ choice }}</span>
               </label></p>
             {% endfor %}

@@ -53,12 +53,12 @@ QUESTIONS = [
             'Upload or manage data',
             "Access an embargoed Dandiset I'm an owner of",
             'Star Dandisets or contact their owners',
-            'Browse or download public data only',
+            'Browse or download public data',
             'Something else',
         ],
-        # This answer needs no account, so the form shows a message instead of the rest.
-        'no_account_choice': 'Browse or download public data only',
-        'max_length': 100,
+        # This answer needs no account, so checking only it shows a message instead of the form.
+        'no_account_choice': 'Browse or download public data',
+        'max_length': 1000,  # room for several checked answers
     },
     {'question': 'First Name', 'max_length': 100},
     {'question': 'Last Name', 'max_length': 100},
@@ -116,7 +116,8 @@ def user_questionnaire_form_view(request: AuthenticatedRequest) -> HttpResponse:
 
         # we can't use Django forms here because we're using a JSONField, so we have
         # to extract the request data manually
-        req_body = request.POST.dict()
+        # (checkbox questions can have several answers, so keep them all)
+        req_body = {name: '; '.join(values) for name, values in request.POST.lists()}
         user_metadata.questionnaire_form = {
             question['question']: req_body.get(question['question'])[: question['max_length']]
             if req_body.get(question['question']) is not None

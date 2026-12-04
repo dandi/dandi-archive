@@ -298,6 +298,24 @@ def test_authorize_new_user_sees_intended_use_choices(client: Client):
     assertContains(resp, f'value="{no_account_choice}" data-no-account>', count=1)
 
 
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_user_questionnaire_saves_every_checked_answer(api_client: APIClient):
+    user = UserFactory.create(metadata__status=UserMetadata.Status.INCOMPLETE)
+    api_client.force_authenticate(user=user)
+    intended_use = QUESTIONS[0]
+    answers = intended_use['choices'][:2]
+
+    api_client.post(
+        reverse('user-questionnaire'),
+        {intended_use['question']: answers},
+        format='multipart',  # submit like the HTML form does
+    )
+
+    user.refresh_from_db()
+    assert user.metadata.questionnaire_form[intended_use['question']] == '; '.join(answers)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ('email', 'expected_status'),
