@@ -6,6 +6,8 @@ Status: proposal
 
 This document specifies the changes proposed in [Trusted Content Validation](trusted-content-validation.md), which gives the goals, terminology, flow and trade-offs.
 
+The worker that runs the validators, and how it is set up, are described in [Trusted Content Validation: Validation Worker](trusted-content-validation-worker.md). Here it is a black box that takes queued jobs, writes each record to the bucket (see [Record storage](#record-storage)) and reports a summary of it (see [Validation results](#validation-results)).
+
 # Contents
 
 - [Current state](#current-state)
@@ -19,11 +21,7 @@ This document specifies the changes proposed in [Trusted Content Validation](tru
     - [Settings](#settings)
     - [Summary table](#summary-table)
     - [Triggering](#triggering)
-    - [Job API](#job-api)
-    - [Validation job](#validation-job)
-    - [Validation worker app](#validation-worker-app)
-    - [Validator image](#validator-image)
-    - [Version updates](#version-updates)
+    - [Validation results](#validation-results)
     - [Record storage](#record-storage)
     - [Stamping](#stamping)
     - [Publication](#publication)
@@ -60,7 +58,7 @@ These are the parts of the archive this design builds on. Links point to dandi-a
 [Terminology](trusted-content-validation.md#terminology) defines validator versions and the version code.
 
 - **Keys:** plain distribution names, and all six are always present.
-- **Source:** all six versions are read from the validator image that produced the record (see [Validator image](#validator-image)). `dandischema` here is that image's dandischema, not the archive's own dandischema library or the metadata's `schemaVersion`.
+- **Source:** all six versions are read from the validator image that produced the record (see [Validator image](trusted-content-validation-worker.md#validator-image)). `dandischema` here is that image's dandischema, not the archive's own dandischema library or the metadata's `schemaVersion`.
 - **Sanity check:** every result whose origin is one of these validators carries the image's version of it as `origin.validator_version`. hdmf produces no results of its own, so its version is recorded alongside pynwb's (see [dandi-cli](#dandi-cli)).
 - **Order:** a version code lists the packages in the fixed order of `VALIDATOR_CODES` below, so equal maps always give identical codes.
 - **Plain releases only:** every version must be a proper semver `MAJOR.MINOR.PATCH` release made only of digits and periods (e.g. `0.75.0`). Together with the single-letter codes, this keeps `-` out of every entry, so a code is unambiguous. Anything else, such as a pre-release, dev or local version (e.g. `1.0rc1`, `0.75.0+12.gabc`) or a different number of parts, is rejected with an error naming the package and version.
@@ -92,14 +90,20 @@ VALIDATOR_CODES = {
 
 ## dandi-schema
 
-Add a `ValidatorType` enum and two read-only fields to `Dandiset`: `validatedRequiredVersions` and `validatedBy`. Map-valued fields keyed by an enum already exist (`BareAsset.digest: Dict[DigestType, str]`).
+Add a `ValidatorType` enum and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
+
+- **`validatedRequiredVersions`:** the exact validator versions whose validation of the version's files decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
+- **`contentValidationCompleted`:** whether a validation with exactly those versions has completed for the version's current files.
+- **`contentValidationPassed`:** whether that completed validation found no `ERROR` or `CRITICAL` results.
+
+`ValidatorType`'s values are distribution names, the same as the `validator` values of dandi-cli's validation results, so the versions map and the records name packages alike. Map-valued fields keyed by an enum already exist (`BareAsset.digest: Dict[DigestType, str]`).
 
 <details>
 <summary>Implementation</summary>
 
 ```python
 class ValidatorType(Enum):
-    """Packages whose versions identify a Dandiset validation record"""
+    """Packages whose versions identify a validation of a Dandiset's files"""
 
     dandi = "dandi"
     dandischema = "dandischema"
@@ -113,33 +117,47 @@ class Dandiset(CommonModel):
     ...
     validatedRequiredVersions: Optional[Dict[ValidatorType, str]] = Field(
         None,
-        title="Validator versions required for the validation record",
-        description="Exact versions of the validators whose validation record determines "
-        "whether this version is valid. Set by the archive.",
+        title="Validator versions required for content validation",
+        description="Exact versions of the validators whose validation of this "
+        "version's files determines whether it can be published. Set by the archive, "
+        "which leaves it unset if it does not require content validation.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
-    validatedBy: Optional[bool] = Field(
-        None,
-        description="Whether a validation record produced with exactly "
-        "validatedRequiredVersions exists for this version's content and has no errors. "
-        "None if no such record exists yet. Set by the archive.",
+    contentValidationCompleted: bool = Field(
+        False,
+        title="Content validation completed",
+        description="Whether a validation of this version's files with exactly "
+        "validatedRequiredVersions has completed. Set by the archive.",
+        json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
+    )
+    contentValidationPassed: bool = Field(
+        False,
+        title="Content validation passed",
+        description="Whether the completed validation of this version's files with "
+        "exactly validatedRequiredVersions found no errors. Set by the archive.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
 ```
 
+The booleans default to `false` instead of being required with no default, which would make every existing draft and published record invalid, and break every `Dandiset(...)` call in the archive and dandi-cli.
+
 </details>
 
-`validatedBy` has three states:
+The booleans are never `null`, and together they have three states:
 
-| Value | Meaning |
-|---|---|
-| `null` | Not run: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
-| `false` | Failed: the record has at least one `ERROR` or `CRITICAL` result. |
-| `true` | Passed. |
+| `contentValidationCompleted` | `contentValidationPassed` | Meaning |
+|---|---|---|
+| `false` | `false` | Not completed: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
+| `true` | `false` | Failed: the record has at least one `ERROR` or `CRITICAL` result. |
+| `true` | `true` | Passed. |
 
-Extend `Dandiset.check_publication_status` so that a published Dandiset with `validatedRequiredVersions` set must have `validatedBy: true`. The rule only applies when `validatedRequiredVersions` is set: already-published metadata, which lacks the field, stays valid, and archive instances that don't enable the feature are unaffected. The error names the value, as it appears in JSON, and the required versions, for example:
+A new `check_content_validation` validator rejects the fourth combination (passed but not completed), and a completed validation without `validatedRequiredVersions`.
 
-> `validatedBy` is `false`: content validation with `dandi==0.75.0`, `dandischema==0.12.0`, `nwbinspector==0.7.1`, `pynwb==3.1.0`, `hdmf==4.1.0`, `bids-validator-deno==2.1.0` found errors, and it must pass before publishing
+Extend `Dandiset.check_publication_status` so that a published Dandiset with `validatedRequiredVersions` set must have both booleans `true`. The error is reported against the boolean that is `false`, and names the required versions, for example:
+
+> contentValidationPassed is false: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bids-validator-deno==2.1.0 found errors, and it must pass before publishing
+
+When `contentValidationCompleted` is `false`, the error is reported against it instead, and says that content validation "has not completed for the current files".
 
 <details>
 <summary>Implementation</summary>
@@ -147,33 +165,39 @@ Extend `Dandiset.check_publication_status` so that a published Dandiset with `va
 Inside the branch for published Dandisets (the one where `datePublished` is set):
 
 ```python
-if self.validatedRequiredVersions is not None and self.validatedBy is not True:
+if self.validatedRequiredVersions is not None and not (
+    self.contentValidationCompleted and self.contentValidationPassed
+):
     versions = ", ".join(
-        f"`{package.value}=={version}`"
-        for package, version in self.validatedRequiredVersions.items()
+        f"{validator.value}=={version}"
+        for validator, version in self.validatedRequiredVersions.items()
     )
-    if self.validatedBy is False:
-        value, problem = "false", f"content validation with {versions} found errors"
+    if not self.contentValidationCompleted:
+        err(
+            "contentValidationCompleted",
+            f"contentValidationCompleted is false: content validation "
+            f"with {versions} has not completed for the current files, "
+            f"and it must pass before publishing",
+        )
     else:
-        value = "null"
-        problem = f"content validation with {versions} has not finished for the current files"
-    err(
-        "validatedBy",
-        f"`validatedBy` is `{value}`: {problem}, and it must pass before publishing",
-    )
+        err(
+            "contentValidationPassed",
+            f"contentValidationPassed is false: content validation "
+            f"with {versions} found errors, and it must pass before "
+            f"publishing",
+        )
 ```
 
-The message follows the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset"), with field names, values and package versions in backticks so they render as code.
+The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
 
 </details>
 
-The new fields bump the schema version.
+The fields go into schema version 0.8.1, which is not released yet, so they need no version bump of their own.
 
 <details>
 <summary>Implementation</summary>
 
-- Bump `DANDI_SCHEMA_VERSION`, and add the previous version to `ALLOWED_INPUT_SCHEMAS` and `ALLOWED_TARGET_SCHEMAS`.
-- Make `migrate()` drop both fields unconditionally when downgrading below the new version. `SIMPLE_DOWNGRADES` raises on non-empty values, and `validatedBy` is never empty once stamped; the archive re-stamps both fields anyway.
+`migrate()` drops the three fields when downgrading below 0.8.1, even when they are set (`LOSSY_DOWNGRADES`): the archive derives them, and re-stamps them anyway.
 
 </details>
 
@@ -228,13 +252,13 @@ Per-asset results are not kept from one job to the next, because an asset's resu
 
 ### Settings
 
-- **`DJANGO_DANDI_VALIDATION_GATING`** (boolean, off by default). When on, both fields are stamped into draft metadata and publication is gated. When off, both fields are removed from each draft the next time it goes `PENDING`, so turning gating off takes effect gradually.
+- **`DJANGO_DANDI_VALIDATION_GATING`** (boolean, off by default). When on, the content validation fields are stamped into draft metadata and publication is gated. When off, the fields are removed from each draft the next time it goes `PENDING`, so turning gating off takes effect gradually.
 
-The validation target is not a setting (see [Version updates](#version-updates)), and the worker's token is described under [Job API](#job-api).
+The validation target is not a setting (see [Version updates](trusted-content-validation-worker.md#version-updates)), and the worker's token is described under [Credentials and access](trusted-content-validation-worker.md#credentials-and-access).
 
 ### Summary table
 
-Each validation attempt is a row in a new `VersionValidationSummary` table, which also serves as the job queue: the worker app uses no Celery broker.
+Each validation attempt is a row in a new `VersionValidationSummary` table, which also serves as the job queue: the worker needs no Celery broker.
 
 - **One row per attempt.** Rows are keyed by version, version code and fingerprint. A rerun of the same key (after a failure, a stopped heartbeat, or `--force`) adds a row instead of overwriting one, and at most one row per key is queued or running at a time. The current result for a key is its newest `complete` row. Only the current result for the Version's required code and fingerprint affects publication; rows for other codes are informational.
 - **Provenance.** Each row's summary records the archive release (`importlib.metadata.version('dandiapi')`) and the digest of the worker image that ran it.
@@ -246,7 +270,7 @@ Each validation attempt is a row in a new `VersionValidationSummary` table, whic
 | State | Entered when | Left when |
 |---|---|---|
 | `queued` | The manifest hook or the reconciler queues the draft (see [Triggering](#triggering)). | A worker claims it (→ `running`), or the draft's fingerprint or required code changes first (→ `superseded`). |
-| `running` | A worker claims it. The worker sends heartbeats with its progress (files done of total). | The worker reports a summary (→ `complete`, or `superseded` if the draft changed during the run), or reports a failure, stops sending heartbeats, or passes the job's time limit (→ `failed`). |
+| `running` | A worker claims it. The worker sends heartbeats with its progress (files done of total; see [Job API](trusted-content-validation-worker.md#job-api)). | The worker reports a summary (→ `complete`, or `superseded` if the draft changed during the run), or reports a failure, stops sending heartbeats, or passes the job's time limit (→ `failed`). |
 | `complete` | The worker reported a summary and the draft still has the job's fingerprint. | `revalidate_content --force` (→ `superseded`). |
 | `failed` | See `running`. `success` stays empty and Sentry is notified. | Never. The reconciler queues a new row for the key, up to a fixed number of attempts (see the "Retry thresholds" [open question](trusted-content-validation.md#open-questions)). After that, only `--force`, a file change, or a new target starts another, and the banner says "Could not complete — staff notified". |
 | `superseded` | The draft's content or required code changed before the result could be used, or `--force`. | Never. |
@@ -287,7 +311,7 @@ A key's attempts are its rows, so there is no attempts counter.
 
 ### Triggering
 
-Validation jobs are `queued` rows of the summary table. The archive queues them in two ways, both only once a target exists (see [Version updates](#version-updates)):
+Validation jobs are `queued` rows of the summary table. The archive queues them in two ways, both only once a target exists (see [Version updates](trusted-content-validation-worker.md#version-updates)):
 
 - **Manifest hook:** at the end of `write_manifest_files`, for drafts only.
 - **Reconciler:** a beat task every few minutes. It is what guarantees coverage, because checksums arrive after the manifests are written and the draft is not re-pended then. The hook only cuts latency. The reconciler also queues retries of failed runs (see [Summary table](#summary-table)).
@@ -306,146 +330,26 @@ Publishing and some management commands also call `write_manifest_files` for pub
 
 </details>
 
-### Job API
+### Validation results
 
-A small API lets the worker app claim jobs and report results. It authenticates with `DJANGO_DANDI_VALIDATION_WORKER_TOKEN`, a secret bearer token checked by its own permission class rather than a user account, and these endpoints are all the token opens.
+The worker turns each job into a record and a summary; how it does so is described under [Running a job](trusted-content-validation-worker.md#running-a-job). Seen from the archive, a job's inputs and outputs are:
 
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/api/validation/jobs/claim/` | Claim the oldest queued job for the worker's version code; returns the job, or nothing |
-| `POST` | `/api/validation/jobs/{id}/heartbeat/` | Keep a running job alive and report its progress |
-| `POST` | `/api/validation/jobs/{id}/complete/` | Report the summary after uploading the record |
-| `POST` | `/api/validation/jobs/{id}/fail/` | Report a run that could not complete |
+- **Input:** the draft's stored fingerprint and its assets: each asset's path, size, `sha256` and a URL to read it from, plus the Dandiset's `identifier`, `name` and `description`.
+- **Record:** the full output of `dandi validate` for the whole Dandiset, as JSON lines, and a provenance file, written to the bucket at the paths under [Record storage](#record-storage). Paths in the record are relative to the Dandiset, and the record contains no URLs and no results for `dandiset.yaml`, since the archive validates Dandiset metadata itself.
+- **Summary:** the counts by severity, the top issues, the counts of checked and not-checked files, the run's peak memory and wall time, and the digest of the image that ran it. While a job runs, the worker also reports its progress (files done of total).
 
-### Validation job
+**Complete runs.** A run is complete when every NWB and BIDS file has an outcome. Zarr-backed assets (NWB or BIDS stored as Zarr) are counted as "not checked" for now (see [Open questions](trusted-content-validation.md#open-questions)). Files are streamed rather than downloaded, and in stream mode dandi-cli skips the checks that need a BIDS file's content, such as reading NIfTI headers, so those checks don't run. A failure of the worker itself, such as a file it could not read, never counts as a content error: the worker retries it and, if it persists, reports the job as failed.
 
-The work is split between the archive and the worker app.
-
-1. **Claim (archive).** The worker calls the claim endpoint with its version code. The archive marks the oldest queued job for that code as running, and returns the draft's stored fingerprint, its assets with download URLs, and presigned upload URLs for the results. A queued job whose draft no longer has the job's fingerprint is marked `superseded`, and the next job is returned instead.
-
-   <details>
-   <summary>Implementation</summary>
-
-   The claim runs in one transaction with `select_for_update(skip_locked=True)`. The job contains:
-   - the draft's stored fingerprint;
-   - each asset's path, size and `sha256`, with a direct S3 URL, never the API download URL. URLs for embargoed blobs are presigned, with an expiry at least as long as the job's time limit;
-   - the `identifier`, `name` and `description` for a minimal `dandiset.yaml`;
-   - presigned upload URLs for the record and its provenance file (see [Record storage](#record-storage)).
-
-   </details>
-2. **Build the DataLad dataset (worker)** in a temporary directory from the job, without downloading the files' contents.
-
-   <details>
-   <summary>Implementation</summary>
-
-   - annex keys `SHA256E-s{size}--{sha256}{ext}` registered with `git annex fromkey` and `registerurl --batch`;
-   - small text files (`dataset_description.json`, sidecar `.json`/`.tsv`, `README`, `.bidsignore`) downloaded and committed to git;
-   - Zarr paths present, since an empty directory would be skipped;
-   - a minimal `dandiset.yaml` with non-empty `identifier`, `name` and `description` and no `schemaVersion`;
-   - no FUSE mount.
-
-   </details>
-3. **Validate (worker).** Run `dandi validate --missing-file-content=stream --min-severity INFO -f json_lines` through `datalad containers-run`, wrapped in `duct`, so the run is recorded in the dataset and its resource use is measured.
-
-   <details>
-   <summary>Implementation</summary>
-
-   - **`datalad containers-run`** records the run in the dataset: the command, the container and the outputs. It runs with `--explicit` and no `--input`, so nothing is fetched up front and files are streamed.
-   - **In place.** The worker already runs inside the validator image, whether on a Heroku dyno or under Apptainer elsewhere (see [Validation worker app](#validation-worker-app)). So the dataset registers the image with a call format of `{cmd}` and a small image file holding the image's GHCR reference and digest, and the command runs in place.
-   - **`duct`** (con-duct) captures stdout, stderr and resource usage: peak memory, CPU and wall time (`info.json`, `usage.jsonl`).
-
-   </details>
-4. **Process the results (worker).** Infrastructure failures are retried and, if they persist, the job is reported as failed rather than counted as content errors. A run is complete when every NWB and BIDS file has an outcome. Zarr-backed assets (NWB or BIDS stored as Zarr) are counted as "not checked" for now (see [Open questions](trusted-content-validation.md#open-questions)). In stream mode, dandi-cli also skips the checks that need a BIDS file's content, such as reading NIfTI headers, so those checks don't run.
-
-   <details>
-   <summary>Implementation</summary>
-
-   This is the single list of workarounds for dandi-cli's current records (see [dandi-cli](#dandi-cli)):
-   - make `path` relative to the Dandiset, and drop `dandiset_path` and `dataset_path`, which hold absolute temporary paths (NWB Inspector also sets them to the file's parent and grandparent directories instead of the Dandiset root);
-   - strip URLs (presigned URLs carry credentials), drop `DANDI.FILE_CONTENT_STREAMED`, and group pynwb results under a fixed ID, since their IDs embed the error message;
-   - exclude results for `dandiset.yaml`, since the archive validates metadata itself;
-   - drop results for Zarr paths and paths inside them, which count as not checked (the Zarr placeholders would raise `zarr.missing_zarr_json`);
-   - retry, with backoff, files whose results are streamed-read failures (their own ID; see [dandi-cli](#dandi-cli)) or `DANDI.FILE_CONTENT_MISSING`. Other `INTERNAL`-origin results, such as `pynwb.GENERIC` when pynwb can't read a corrupt file, count by their severity like any other result. If the retries keep failing, report the job as failed.
-
-   </details>
-5. **Report (worker).** Upload the JSONL record and the provenance file to the presigned URLs, then call the complete endpoint with the summary. Afterwards, delete the temporary dataset and dandi-cli's cache.
-
-   <details>
-   <summary>Implementation</summary>
-
-   - The summary holds the counts by severity, the top issues, the checked and not-checked counts, duct's peak memory and wall time, and the image digest.
-   - Throughout the run, the worker sends heartbeats with its progress (files done of total), which the archive stores on the row.
-
-   </details>
-6. **Store (archive).** Only `ERROR` and `CRITICAL` results block publication: for a complete run, `success` is true when there are none. The archive applies this policy, not the worker. If the draft's fingerprint changed during the run, the row is marked `superseded` and the reconciler queues a new run; otherwise the row is marked `complete` and the draft is stamped (see [Stamping](#stamping)). The draft is never set back to `PENDING`.
-
-   <details>
-   <summary>Implementation</summary>
-
-   `success` is `counts.CRITICAL + counts.ERROR == 0`. dandi-cli maps validator severities onto its own as follows:
-   - NWB Inspector: `CRITICAL`, `PYNWB_VALIDATION` and `ERROR` → `ERROR`, best-practice violations → `WARNING`. Best-practice suggestions are never reported, because dandi-cli runs NWB Inspector with `importance_threshold=BEST_PRACTICE_VIOLATION`.
-   - BIDS validator: errors → `ERROR`, warnings → `HINT`.
-
-   The fingerprint comparison runs under `select_for_update` on the Version row.
-
-   </details>
-
-### Validation worker app
-
-- **Isolation.** The worker app holds no database, bucket or Django credentials: its config vars are only the archive's API URL, the worker token and a Sentry DSN. It reads files through URLs the archive hands out and writes records through presigned upload URLs (see [Record storage](#record-storage)). A crafted file that exploits a parser bug can therefore reach at most the worker token, which only opens the [job API](#job-api).
-- **Process.** One process per dyno loops: claim a job, run it, report it, repeat, sleeping briefly when nothing is queued. Capacity scales with the number of dynos.
-- **Restarts.** Heroku restarts dynos at least daily and on every release. An interrupted job stops sending heartbeats and fails (see the job states under [Summary table](#summary-table)).
-- **Time limit.** Each job has a time limit, after which it fails. The limit can't exceed 7 days, the longest a presigned URL for an embargoed file can last. How it relates to Heroku's daily restart is the "Large Dandisets" [open question](trusted-content-validation.md#open-questions).
-- **Elsewhere.** The same image runs outside Heroku, e.g. `apptainer run docker://ghcr.io/dandi/dandi-validation:<version code>` on HPC, either against the same job API or from a job file built from the public API. A job file reports to no archive and sets no target, which is how the pilot measures cost (see [Rollout details](#rollout-details)).
+**Storing a result.** Only `ERROR` and `CRITICAL` results block publication: for a complete run, `success` is true when there are none. The archive applies this policy, not the worker. If the draft's fingerprint changed during the run, the row is marked `superseded` and the reconciler queues a new run; otherwise the row is marked `complete` and the draft is stamped (see [Stamping](#stamping)). The draft is never set back to `PENDING`.
 
 <details>
 <summary>Implementation</summary>
 
-- **Code check.** At startup the worker derives its version code from the installed packages (`importlib.metadata`) and refuses to run if it differs from the code the image was built for.
-- **Subprocess.** The worker runs validation as a subprocess, so `dandi validate -J` works and a crash or out-of-memory kill only ends that run. The subprocess doesn't receive the worker token.
+`success` is `counts.CRITICAL + counts.ERROR == 0`. dandi-cli maps validator severities onto its own as follows:
+- NWB Inspector: `CRITICAL`, `PYNWB_VALIDATION` and `ERROR` → `ERROR`, best-practice violations → `WARNING`. Best-practice suggestions are never reported, because dandi-cli runs NWB Inspector with `importance_threshold=BEST_PRACTICE_VIOLATION`.
+- BIDS validator: errors → `ERROR`, warnings → `HINT`.
 
-</details>
-
-### Validator image
-
-The validator image holds the six validator packages and the tools the worker needs, built from a pixi lock that the daily scan resolves (see [Version updates](#version-updates)).
-
-- **What's pinned.** The lock pins, with checksums:
-  - the six validator packages from PyPI, with dandi's `datalad` extra (datalad-fuse with the remfile backend), which streaming requires;
-  - Python, git and git-annex from conda-forge;
-  - DataLad, datalad-container and con-duct (`duct`), which the worker uses to build the dataset and run validation (see [Validation job](#validation-job)).
-
-  git and git-annex therefore come from the lock, at exact versions, rather than from the base image's operating-system packages, which can change whenever the base image is rebuilt.
-- **Lock kept with the image.** Each image carries its resolved `pixi.lock`, which is also attached to its GHCR entry, so the image itself records its environment.
-- **Names.** GitHub Container Registry holds the canonical copy as `ghcr.io/dandi/dandi-validation:<version code>`, and the newest image is also tagged `latest`. The worker app's Heroku registry doesn't keep version tags, so GHCR records which image produced each code.
-
-<details>
-<summary>Implementation</summary>
-
-One shared `validators/Dockerfile` builds from the resolved `pixi.toml` and `pixi.lock` and has two stages:
-- **Build:** the official pixi image on Ubuntu (`ghcr.io/prefix-dev/pixi:<pixi version>-noble`) runs `pixi install --locked`.
-- **Runtime:** plain `ubuntu:24.04` receives only the installed environment, its `pixi.lock`, an activation script from `pixi shell-hook`, and the worker's small program (see [Validation worker app](#validation-worker-app)), which doesn't import Django. pixi itself isn't needed at runtime.
-
-Since the environment carries its own tools and libraries, the base image only has to provide the basics, such as glibc. Both base images are pinned by digest.
-
-</details>
-
-### Version updates
-
-New validator versions are picked up automatically. Neither the validator versions nor the images are committed to any repository: dandi-archive holds only an unpinned [pixi](https://pixi.sh) manifest (`validators/pixi.toml`) listing the packages, and the Dockerfile.
-
-1. **Daily scan.** A scheduled GitHub Actions workflow in dandi-archive runs once a day. It resolves the manifest with `pixi lock`, which picks the newest releases of the six validator packages that install together, and reads their versions from the lock.
-2. **Version check.** Each version must be a plain release (see [Validator versions](#validator-versions)). If any isn't, the workflow fails with an error naming the package and version, and alerts.
-3. **Only new versions.** The workflow computes the version code. If GHCR already has an image tagged with it and that image is released to the worker apps, nothing has changed and the workflow stops. If only the release is missing, for example because an earlier run failed after pushing, it releases the existing image.
-4. **Build and test.** Otherwise it builds the image from the lock and runs a smoke test on a small fixture Dandiset.
-5. **Push and release.** It pushes the image to GHCR tagged with the code and `latest`, then to the worker apps' Heroku registries, and releases it there.
-6. **Target.** Workers report their image's version code with every claim, and the validation target is the most recently first-seen version code reported by a worker. "Newest" therefore means first seen, not highest version. Until a worker has reported a code, the feature is off: nothing is queued or stamped. The archive accepts only codes that parse and whose image exists in GHCR. Staff can override the target in Django admin (e.g. after rolling back an image), and it is exposed as `validation_target` on `/api/info/`.
-
-<details>
-<summary>Implementation</summary>
-
-- **Immutable images.** An image is built only for a code GHCR doesn't have yet, and is never rebuilt, so one code always names one image. The other tools in the lock (git, git-annex, DataLad, datalad-container, con-duct) are re-resolved only when a new code is built. A fix to the worker program therefore ships with the next validator release.
-- **Incompatible releases.** If the newest releases can't be installed together, the resolver falls back to the newest set that can, so the scan never builds a broken environment.
+The fingerprint comparison runs under `select_for_update` on the Version row.
 
 </details>
 
@@ -458,11 +362,13 @@ dandisets/{id}/validation/{code}/{fingerprint}/{row id}.jsonl
 dandisets/{id}/validation/{code}/{fingerprint}/{row id}.provenance.json
 ```
 
-The provenance file holds the `datalad containers-run` record, duct's `info.json` and the image digest.
+The provenance file holds the `datalad containers-run` record, duct's `info.json` and the image digest (see [Running a job](trusted-content-validation-worker.md#running-a-job)).
 
 - **Written once.** Each row's record is written once, so it never needs pinning to an object version.
 - **Shared.** The published Version's copied row points to the draft row's record, so the two share the same object.
-- **Upload and embargo.** The worker uploads each record through the presigned URLs in its job. The archive signs those URLs with the `embargoed` tag when needed, because the bucket is otherwise publicly readable, and removes the tag at unembargo. If the Dandiset is unembargoed while a run is in progress, the complete endpoint removes the tag from the new record.
+- **Embargo.** The bucket is otherwise publicly readable, so the record of an embargoed Dandiset is written with the `embargoed` tag, and the archive removes the tag at unembargo. If the Dandiset is unembargoed while a run is in progress, the archive removes the tag from the new record when it stores the result.
+
+The worker writes records without holding any bucket credentials (see [Credentials and access](trusted-content-validation-worker.md#credentials-and-access)).
 
 <details>
 <summary>Implementation</summary>
@@ -476,9 +382,9 @@ The provenance file holds the `datalad containers-run` record, duct's `info.json
 
 A shared helper, `stamp_validation_fields(version)`, is called by `validate_version_metadata`, when a job is stored, and when staff override a result. The last two stamp only a `VALID` or `INVALID` draft: a `PENDING` or `VALIDATING` draft is stamped by the normal path, and a `PUBLISHING` or `PUBLISHED` draft is never touched.
 
-- **No timestamp change.** Stamping doesn't bump `Version.modified` when only these two fields change, so the "Last update" date only moves for real content changes.
-- **Gating.** Draft validation is publish-time validation (see [Current state](#current-state)). So whenever `validatedBy` is not `true`, the new schema rule produces an ordinary validation error on `validatedBy`, and the draft becomes `INVALID`. The existing publish gating handles the rest, and **the publish service needs no new check**.
-- **Owners can't set them.** `Version.strip_metadata` adds both fields to its computed fields, so owners cannot set them through the metadata editor or the API.
+- **No timestamp change.** Stamping doesn't bump `Version.modified` when only the content validation fields change, so the "Last update" date only moves for real content changes.
+- **Gating.** Draft validation is publish-time validation (see [Current state](#current-state)). So whenever `contentValidationCompleted` or `contentValidationPassed` is `false`, the new schema rule produces an ordinary validation error on that field, and the draft becomes `INVALID`. The existing publish gating handles the rest, and **the publish service needs no new check**.
+- **Owners can't set them.** `Version.strip_metadata` adds the three fields to its computed fields, so owners cannot set them through the metadata editor or the API.
 
 <details>
 <summary>Implementation</summary>
@@ -486,7 +392,7 @@ A shared helper, `stamp_validation_fields(version)`, is called by `validate_vers
 ```python
 def _validation_fields(version: Version) -> dict | None:
     if not settings.DANDI_VALIDATION_GATING or version.required_validators is None:
-        return None  # remove both fields
+        return None  # remove the fields
     row = (
         version.validation_summaries.filter(
             validators=version.required_validators,
@@ -496,21 +402,22 @@ def _validation_fields(version: Version) -> dict | None:
         .order_by('-created')
         .first()
     )
-    passed = row.success if row else None  # None: no complete record for this content yet
     return {
         'validatedRequiredVersions': parse_version_code(version.required_validators),
-        'validatedBy': passed,
+        # No complete row: no complete record for this content yet
+        'contentValidationCompleted': row is not None,
+        'contentValidationPassed': row is not None and row.success,
     }
 ```
 
-- **Writes.** The helper merges the fields into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata change is to these two fields, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
+- **Writes.** The helper merges the fields into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata changes are to these fields, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
 - **Concurrency.** The concurrent `aggregate_assets_summary` task already uses optimistic concurrency on `metadata`, so it retries if stamping changed the metadata underneath it.
 
 </details>
 
 ### Publication
 
-Published versions are frozen. The published Version inherits both fields from the draft's metadata, and the draft's fingerprint and required code, and never changes them. Published metadata is immutable, so the published Version stays tied to those validator versions permanently, and since publication requires `validatedBy: true`, its result is always a passing one.
+Published versions are frozen. The published Version inherits the content validation fields from the draft's metadata, and the draft's fingerprint and required code, and never changes them. Published metadata is immutable, so the published Version stays tied to those validator versions permanently, and since publication requires both booleans to be `true`, its result is always a passing one.
 
 Publishing also copies the draft's current result for its required code to the new published Version, as a row pointing at the same record (see [Record storage](#record-storage)). The published Version's banner shows the result straight away, and its content is never validated twice.
 
@@ -529,7 +436,7 @@ There are no separate validation endpoints. `/api/dandisets/{id}/versions/{versi
 - **`stale`:** true when `validation_summary` was produced for content or validators the version no longer has.
 - **`validation_run`:** the state of the current run, if any: queued, running (with files done of total), or failed.
 
-Both metadata fields also appear in the raw metadata at `GET /api/dandisets/{id}/versions/{version}/`.
+The content validation fields also appear in the raw metadata at `GET /api/dandisets/{id}/versions/{version}/`.
 
 <details>
 <summary>Implementation</summary>
@@ -546,28 +453,28 @@ The three fields are added to `VersionDetailSerializer`.
   - text naming the validators and their versions;
   - "results predate the latest changes" when `stale`;
   - "Zarr assets not checked" when applicable.
-- **Pending, not error.** While `validatedBy` is `null`, its validation error is shown as pending, not counted in the error total, and the Publish button says "Waiting for content validation". The page polls `/info/` while a run is queued or running.
+- **Pending, not error.** While `contentValidationCompleted` is `false`, its validation error is shown as pending, not counted in the error total, and the Publish button says "Waiting for content validation". The page polls `/info/` while a run is queued or running.
 - **Details:** the validation dialog gains a tab built from `top_issues`, plus a link to the full record. Each issue maps to the dialog's existing `{field, message, path}` shape, so grouping by path works unchanged.
-- **Validation error:** a clearer message and icon for the `validatedBy` error.
+- **Validation error:** a clearer message and icon for the `contentValidationPassed` error.
 
 <details>
 <summary>Implementation</summary>
 
 - **Banner:** `DandisetMain.vue`.
-- **Pending:** `DandisetPublish.vue` (`publishDisabledMessage`, `publishButtonDisabled`) disables publishing on any version validation error, and `DandisetValidationErrors.vue` counts every one as a "metadata validation error". Both treat the `null` `validatedBy` error as pending instead.
+- **Pending:** `DandisetPublish.vue` (`publishDisabledMessage`, `publishButtonDisabled`) disables publishing on any version validation error, and `DandisetValidationErrors.vue` counts every one as a "metadata validation error". Both treat the `contentValidationCompleted` error as pending instead.
 - **Details:** a new tab in `ValidationErrorDialog.vue`.
-- **Validation error:** an entry for `validatedBy` in `VALIDATION_ICONS`.
+- **Validation error:** entries for `contentValidationCompleted` and `contentValidationPassed` in `VALIDATION_ICONS`.
 
 </details>
 
 ### Search
 
-Free-text search leaves out the two fields, so searches for "pynwb" or "hdmf" don't match every stamped version.
+Free-text search leaves out the content validation fields, so searches for "pynwb" or "hdmf" don't match every stamped version.
 
 <details>
 <summary>Implementation</summary>
 
-Free-text search casts the whole metadata to text (`Cast('metadata', TextField())` in `views/dandiset.py`). Remove the two fields with the jsonb `-` operator before the cast.
+Free-text search casts the whole metadata to text (`Cast('metadata', TextField())` in `views/dandiset.py`). Remove the three fields with the jsonb `-` operator before the cast.
 
 </details>
 
@@ -575,7 +482,7 @@ Free-text search casts the whole metadata to text (`Cast('metadata', TextField()
 
 A `revalidate_content` command does two things:
 
-- **`--force`** marks a version code's complete rows on drafts `superseded`, so the reconciler re-runs them. It is meant for problems outside the image, such as a fix to the archive's store step or a storage outage that spoiled results. A fix to the worker program ships with the next validator release (see [Version updates](#version-updates)). Published versions' rows are never touched.
+- **`--force`** marks a version code's complete rows on drafts `superseded`, so the reconciler re-runs them. It is meant for problems outside the image, such as a fix to the archive's store step or a storage outage that spoiled results. A fix to the worker program ships with the next validator release (see [Version updates](trusted-content-validation-worker.md#version-updates)). Published versions' rows are never touched.
 - **Override** sets a row's `success`, writes an admin audit record, and re-stamps the draft (see [Stamping](#stamping)).
 
 ### Monitoring
@@ -596,16 +503,15 @@ The archive monitors how long drafts wait for a result, so a stalled worker is n
 
 ## dandi-infrastructure
 
-- **Worker app.** A new Heroku app (and a staging counterpart) on the container stack, sized from the pilot. Its config vars are listed under [Validation worker app](#validation-worker-app).
-- **Archive config vars.** `DJANGO_DANDI_VALIDATION_GATING` (off until the last rollout step), and the worker token as a secret.
-- **Releases.** A Heroku API key, stored as a GitHub Actions secret in dandi-archive, lets the daily scan release images to the worker apps (see [Version updates](#version-updates)).
+- **Archive config var.** `DJANGO_DANDI_VALIDATION_GATING` (off until the last rollout step).
 - **No storage changes.** Records go in the existing bucket (see [Record storage](#record-storage)).
+
+The worker's own app, and the token it shares with the archive, are described under [Heroku setup](trusted-content-validation-worker.md#heroku-setup).
 
 <details>
 <summary>Implementation</summary>
 
-- **Worker app:** a `heroku_app` resource with `stack = "container"`. Its `heroku_formation` for the `worker` process can only be created once a release defines that process type, so it is added after the daily scan's first release, at quantity 0 (`standard-2x` has only 1 GB of memory).
-- **Archive config vars:** add the gating variable under `# DANDI-specific variables` in `terraform/api.tf`, and in `staging.tf` if staging should validate too. Add `DJANGO_DANDI_VALIDATION_WORKER_TOKEN` to `sensitive_config_vars`, from the same Terraform variable as the worker app's token:
+Add the gating variable under `# DANDI-specific variables` in `terraform/api.tf`, and in `staging.tf` if staging should validate too:
 
 ```hcl
 DJANGO_DANDI_VALIDATION_GATING = "false"  # "true" at the last rollout step
@@ -619,7 +525,7 @@ DJANGO_DANDI_VALIDATION_GATING = "false"  # "true" at the last rollout step
 - **Give streamed-read failures their own ID**, e.g. `DANDI.FILE_CONTENT_STREAM_FAILED`. Today they would share `INTERNAL` origin with results caused by bad content, such as `pynwb.GENERIC` when pynwb can't read a corrupt file, so the worker couldn't tell a read worth retrying from an error to report.
 - **Record hdmf's version.** pynwb validation runs on hdmf, but records only carry pynwb's version, because dandi-cli has no `hdmf` validator. Add an optional `Origin` field for the versions of libraries a validator depends on (bumping `record_version`), and fill it with hdmf's version in pynwb and NWB Inspector records.
 - **Release the NWB Inspector version fix.** Every NWB Inspector record from dandi-cli 0.81.0 reports `validator_version: ""`. [#1966](https://github.com/dandi/dandi-cli/pull/1966) fixes this on master, and needs a release. The worker reads versions from its image, so this is a consistency fix rather than a prerequisite.
-- **Paths, IDs and `dandiset_path`.** Records contain absolute local paths, pynwb result IDs embed the error message (`pynwb.<message>`), and NWB Inspector results set `dandiset_path` and `dataset_path` to the file's parent directories instead of the Dandiset root. Each can be fixed in dandi-cli later; meanwhile the worker works around them (see [Validation job](#validation-job), step 4).
+- **Paths, IDs and `dandiset_path`.** Records contain absolute local paths, pynwb result IDs embed the error message (`pynwb.<message>`), and NWB Inspector results set `dandiset_path` and `dataset_path` to the file's parent directories instead of the Dandiset root. Each can be fixed in dandi-cli later; meanwhile the worker works around them (see [Running a job](trusted-content-validation-worker.md#running-a-job), step 3).
 
 # Lifecycles
 
@@ -628,9 +534,9 @@ How a draft's `Version.status` changes. These assume gating is on.
 **Draft with changed files.**
 
 1. The owner changes the draft's files. Its fingerprint and required versions update (see [Required versions](#required-versions)), and the draft goes `PENDING`.
-2. Stamping sets `validatedBy` to `null`. The draft becomes `INVALID` with the rule's "has not finished" error (see [dandi-schema](#dandi-schema)), which the UI shows as pending.
-3. A job is queued and run (see [Triggering](#triggering) and [Validation job](#validation-job)).
-4. When the result is stored, `true` makes the draft `VALID` and publishable, and `false` keeps it `INVALID` with the issues listed. A superseded run leaves the draft at step 2.
+2. Stamping sets `contentValidationCompleted` and `contentValidationPassed` to `false`. The draft becomes `INVALID` with the rule's "has not completed" error (see [dandi-schema](#dandi-schema)), which the UI shows as pending.
+3. A job is queued and run (see [Triggering](#triggering) and [Validation results](#validation-results)).
+4. When the result is stored, `contentValidationCompleted` becomes `true`. A pass also sets `contentValidationPassed` to `true`, which makes the draft `VALID` and publishable; a failure keeps it `INVALID` with the issues listed. A superseded run leaves the draft at step 2.
 
 **Metadata-only edit.**
 
@@ -640,19 +546,15 @@ How a draft's `Version.status` changes. These assume gating is on.
 
 # Rollout details
 
-The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering.
+The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering. The worker's part in steps 4 to 8 is under its [Rollout](trusted-content-validation-worker.md#rollout).
 
-1. **dandi-schema:** release with the changes under [dandi-schema](#dandi-schema), including the schema version bump.
+1. **dandi-schema:** release with the changes under [dandi-schema](#dandi-schema).
 2. **datalad-fuse:** release with the remfile backend, so the dandi-cli release can depend on it (see [dandi-cli](#dandi-cli)).
 3. **dandi-cli:** release with the changes under [dandi-cli](#dandi-cli).
-4. **dandi-infrastructure:** create the worker apps (staging and production), and set the token on both the archive and worker apps, with gating `"false"`. The worker formation comes after step 5's first release (see [dandi-infrastructure](#dandi-infrastructure)).
-5. **dandi-archive:** upgrade dandischema and run `migrate_version_metadata --all` first, then ship everything under [dandi-archive](#dandi-archive) with gating off, including the worker's ability to run a job from a file (used by the pilot). The fingerprint backfill runs here; report how long it took. The daily scan then releases the first image to the worker apps, which run no dynos yet, so no target is set.
-6. **Pilot:**
-   - On staging, scale the worker up and test the whole flow: job API, worker start time, stamping and the banner.
-   - For cost, run the released image outside the archive, from job files for a small, a BIDS and a large production Dandiset (see [Validation worker app](#validation-worker-app)). Use duct's summaries to measure seconds per file, peak memory, bytes read, how long re-validating the largest Dandiset takes after a one-file change, and how that compares with Heroku's daily dyno restart. Then choose the dyno size and count.
-7. **Shadow mode:** scale the production worker up. Its first claim sets the target, existing drafts get it as their required versions (see [Required versions](#required-versions)), and every draft is queued, which starts step 8.
+4. **dandi-infrastructure:** add the gating variable as `"false"` (see [dandi-infrastructure](#dandi-infrastructure)), and create the worker apps.
+5. **dandi-archive:** upgrade dandischema and run `migrate_version_metadata --all` first, then ship everything under [dandi-archive](#dandi-archive) with gating off. The fingerprint backfill runs here; report how long it took. No target is set until the worker runs.
+6. **Pilot:** on staging, test the whole flow, including stamping and the banner. For cost, run the worker's image outside the archive on a small, a BIDS and a large production Dandiset, and measure seconds per file, peak memory, bytes read, and how long re-validating the largest Dandiset takes after a one-file change.
+7. **Shadow mode:** start the production worker. Its first claim sets the target, existing drafts get it as their required versions (see [Required versions](#required-versions)), and every draft is queued, which starts step 8.
 8. **Sweep:** only drafts are swept (see [Publication](#publication)).
-   - **Capacity:** `files × seconds per file ÷ processes`. For example, 500k files at 30 seconds each is about 170 process-days, or about 11 days with 16 processes.
-   - **Regions:** Heroku's US region runs in AWS us-east-1, while the bucket is in us-east-2.
-9. **Review:** from the summary table and the full records, count how many drafts gating would block and by which checks, and look for false positives. Summarize run time and memory from duct's summaries. Archive-side fixes are re-run with `revalidate_content --force`; worker fixes ship with the next validator release (see [Management commands](#management-commands)).
+9. **Review:** from the summary table and the full records, count how many drafts gating would block and by which checks, and look for false positives. Summarize run time and memory from the summaries. Archive-side fixes are re-run with `revalidate_content --force`; worker fixes ship with the next validator release (see [Management commands](#management-commands)).
 10. **Turn gating on:** tell the owners whose drafts the review found would be blocked, set `DJANGO_DANDI_VALIDATION_GATING` to `"true"`, then set drafts to `PENDING` so they are stamped. The existing `revalidate --versions` management command cannot do this as is: `validate_version_metadata` returns early unless a version is `PENDING`, so the command must first set them `PENDING`.
