@@ -1,6 +1,6 @@
 # DANDI Archive
 
-![](https://about.dandiarchive.org/assets/dandi_logo.svg)
+<img src="web/src/assets/logo.svg" alt="DANDI logo" width="400">
 
 ## DANDI: Distributed Archives for Neurophysiology Data Integration
 
