@@ -61,7 +61,7 @@ These are the parts of the archive this design builds on. Links point to dandi-a
 - **Source:** all six versions are read from the validator image that produced the record (see [Validator image](trusted-content-validation-worker.md#validator-image)). `dandischema` here is that image's dandischema, not the archive's own dandischema library or the metadata's `schemaVersion`.
 - **Sanity check:** every result whose origin is one of these validators carries the image's version of it as `origin.validator_version`. hdmf produces no results of its own, so its version is recorded alongside pynwb's (see [dandi-cli](#dandi-cli)).
 - **Order:** a version code lists the packages in the fixed order of `VALIDATOR_CODES` below, so equal maps always give identical codes.
-- **Plain releases only:** every version must be a proper semver `MAJOR.MINOR.PATCH` release made only of digits and periods (e.g. `0.75.0`). Together with the single-letter codes, this keeps `-` out of every entry, so a code is unambiguous. Anything else, such as a pre-release, dev or local version (e.g. `1.0rc1`, `0.75.0+12.gabc`) or a different number of parts, is rejected with an error naming the package and version.
+- **Plain releases only:** every version must be a proper semver `MAJOR.MINOR.PATCH` release made only of digits and periods (e.g. `0.75.0`). dandischema's `ValidatorVersions` requires the same of each version it holds (see [dandi-schema](#dandi-schema)), so metadata can only ever name such versions. The archive checks them earlier, when it builds or parses a version code, so a code that breaks the rule is refused before it is used anywhere. Together with the single-letter codes, this keeps `-` out of every entry, so a code is unambiguous. Anything else, such as a pre-release, dev or local version (e.g. `1.0rc1`, `0.75.0+12.gabc`) or a different number of parts, is rejected by the archive with an error naming the package and version.
 
 <details>
 <summary>Implementation</summary>
@@ -96,48 +96,58 @@ Add a `ValidatorVersions` model and three read-only fields to `Dandiset`, all se
 - **`contentValidationCompleted`:** whether a validation record with exactly those versions has completed for the version's current contents.
 - **`contentValidationPassed`:** whether that completed validation record found no `ERROR` or `CRITICAL` results.
 
-`ValidatorVersions` has one required, non-empty string field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. A set of required versions therefore always names all six.
+`ValidatorVersions` has one required field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. A set of required versions therefore always names all six, and nothing else:
+
+- **Plain releases only.** Each version must match `MAJOR.MINOR.PATCH`, reusing dandischema's `VERSION_NUM_PATTERN` (`\d+\.\d+\.\d+`), so pre-release, post-release and local versions are rejected (see [Validator versions](#validator-versions)).
+- **No unknown validators.** Any other key is a validation error rather than being dropped, and the JSON schema sets `additionalProperties` to `false`.
+- **String form.** `str()` of a `ValidatorVersions` lists its versions as `name==version` pairs, which the publication error below uses.
 
 <details>
 <summary>Implementation</summary>
 
 ```python
 class ValidatorVersions(DandiBaseModel):
-    """Exact versions of the validators that together identify a content validation"""
+    """Exact versions of the validators that together identify a content validation
+
+    Each version is a plain ``MAJOR.MINOR.PATCH`` release, as installed in the
+    validation environment.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     dandi: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="dandi-cli version",
         description="Exact version of dandi-cli, which runs the validators and "
         "checks the DANDI layout.",
         json_schema_extra={"readOnly": True},
     )
     dandischema: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="dandischema version",
         description="Exact version of the dandischema package.",
         json_schema_extra={"readOnly": True},
     )
     nwbinspector: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="NWB Inspector version",
         description="Exact version of the NWB Inspector.",
         json_schema_extra={"readOnly": True},
     )
     pynwb: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="PyNWB version",
         description="Exact version of PyNWB.",
         json_schema_extra={"readOnly": True},
     )
     hdmf: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="HDMF version",
         description="Exact version of HDMF, which PyNWB validation runs on.",
         json_schema_extra={"readOnly": True},
     )
     bidsValidatorDeno: str = Field(
-        min_length=1,
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="BIDS validator version",
         description="Exact version of bids-validator-deno.",
         json_schema_extra={"readOnly": True},
@@ -150,6 +160,15 @@ class ValidatorVersions(DandiBaseModel):
         "rdfs:subClassOf": ["prov:Entity"],
         "nskey": DANDI_NSKEY,
     }
+
+    def __str__(self) -> str:
+        validators = [
+            name
+            for name in type(self).model_fields
+            if name not in DandiBaseModel.model_fields
+        ]
+        versions = ", ".join(f"{name}=={getattr(self, name)}" for name in validators)
+        return versions
 
 
 class Dandiset(CommonModel):
@@ -204,35 +223,28 @@ When `contentValidationCompleted` is `false`, the error is reported against it i
 Inside the branch for published Dandisets (the one where `datePublished` is set):
 
 ```python
-if self.validationRequiredVersions is not None and not (
-    self.contentValidationCompleted and self.contentValidationPassed
-):
-    versions = ", ".join(
-        f"{validator}=={getattr(self.validationRequiredVersions, validator)}"
-        for validator in ValidatorVersions.model_fields
-        if validator not in DandiBaseModel.model_fields
+requires_validation = self.validationRequiredVersions is not None
+if requires_validation and not self.contentValidationCompleted:
+    err(
+        "contentValidationCompleted",
+        f"contentValidationCompleted is false: content validation with "
+        f"{self.validationRequiredVersions} has not completed for the "
+        f"current files, and it must pass before publishing",
     )
-    if not self.contentValidationCompleted:
-        err(
-            "contentValidationCompleted",
-            f"contentValidationCompleted is false: content validation "
-            f"with {versions} has not completed for the current files, "
-            f"and it must pass before publishing",
-        )
-    else:
-        err(
-            "contentValidationPassed",
-            f"contentValidationPassed is false: content validation "
-            f"with {versions} found errors, and it must pass before "
-            f"publishing",
-        )
+elif requires_validation and not self.contentValidationPassed:
+    err(
+        "contentValidationPassed",
+        f"contentValidationPassed is false: content validation with "
+        f"{self.validationRequiredVersions} found errors, and it must "
+        f"pass before publishing",
+    )
 ```
 
-The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
+The `elif` relies on `check_content_validation`: a validation that passed has always completed. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
 
 </details>
 
-The fields go into schema version 0.8.1, which is not released yet, so they need no version bump of their own.
+The fields go into schema version 0.8.1 (`DANDI_SCHEMA_VERSION`), which is not released yet, so they need no version bump of their own.
 
 <details>
 <summary>Implementation</summary>
