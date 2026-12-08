@@ -92,7 +92,7 @@ VALIDATOR_CODES = {
 
 Add a `ValidatorType` enum and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
 
-- **`validatedRequiredVersions`:** the exact validator versions whose validation of the version's files decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
+- **`validationRequiredVersions`:** the exact validator versions whose validation of the version's files decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
 - **`contentValidationCompleted`:** whether a validation with exactly those versions has completed for the version's current files.
 - **`contentValidationPassed`:** whether that completed validation found no `ERROR` or `CRITICAL` results.
 
@@ -115,7 +115,7 @@ class ValidatorType(Enum):
 
 class Dandiset(CommonModel):
     ...
-    validatedRequiredVersions: Optional[Dict[ValidatorType, str]] = Field(
+    validationRequiredVersions: Optional[Dict[ValidatorType, str]] = Field(
         None,
         title="Validator versions required for content validation",
         description="Exact versions of the validators whose validation of this "
@@ -127,14 +127,14 @@ class Dandiset(CommonModel):
         False,
         title="Content validation completed",
         description="Whether a validation of this version's files with exactly "
-        "validatedRequiredVersions has completed. Set by the archive.",
+        "validationRequiredVersions has completed. Set by the archive.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
     contentValidationPassed: bool = Field(
         False,
         title="Content validation passed",
         description="Whether the completed validation of this version's files with "
-        "exactly validatedRequiredVersions found no errors. Set by the archive.",
+        "exactly validationRequiredVersions found no errors. Set by the archive.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
 ```
@@ -151,9 +151,9 @@ The booleans are never `null`, and together they have three states:
 | `true` | `false` | Failed: the record has at least one `ERROR` or `CRITICAL` result. |
 | `true` | `true` | Passed. |
 
-A new `check_content_validation` validator rejects the fourth combination (passed but not completed), and a completed validation without `validatedRequiredVersions`.
+A new `check_content_validation` validator rejects the fourth combination (passed but not completed), and a completed validation without `validationRequiredVersions`.
 
-Extend `Dandiset.check_publication_status` so that a published Dandiset with `validatedRequiredVersions` set must have both booleans `true`. The error is reported against the boolean that is `false`, and names the required versions, for example:
+Extend `Dandiset.check_publication_status` so that a published Dandiset with `validationRequiredVersions` set must have both booleans `true`. The error is reported against the boolean that is `false`, and names the required versions, for example:
 
 > contentValidationPassed is false: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bids-validator-deno==2.1.0 found errors, and it must pass before publishing
 
@@ -165,12 +165,12 @@ When `contentValidationCompleted` is `false`, the error is reported against it i
 Inside the branch for published Dandisets (the one where `datePublished` is set):
 
 ```python
-if self.validatedRequiredVersions is not None and not (
+if self.validationRequiredVersions is not None and not (
     self.contentValidationCompleted and self.contentValidationPassed
 ):
     versions = ", ".join(
         f"{validator.value}=={version}"
-        for validator, version in self.validatedRequiredVersions.items()
+        for validator, version in self.validationRequiredVersions.items()
     )
     if not self.contentValidationCompleted:
         err(
@@ -403,7 +403,7 @@ def _validation_fields(version: Version) -> dict | None:
         .first()
     )
     return {
-        'validatedRequiredVersions': parse_version_code(version.required_validators),
+        'validationRequiredVersions': parse_version_code(version.required_validators),
         # No complete row: no complete record for this content yet
         'contentValidationCompleted': row is not None,
         'contentValidationPassed': row is not None and row.success,

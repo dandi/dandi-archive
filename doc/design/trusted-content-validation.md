@@ -40,7 +40,7 @@ This document and the details treat the worker as a black box. They assume only 
 - **Validation target:** the version code new validations use: the newest one the worker runs (see [Version updates](trusted-content-validation-worker.md#version-updates)).
 - **Required versions:** the version code a draft must be validated with: the validation target at the draft's last file change (see [Required versions](trusted-content-validation-details.md#required-versions)).
 - **Content fingerprint:** a hash of the files a version contains, updated in constant time whenever an asset is added, removed or replaced (see [Content fingerprint](trusted-content-validation-details.md#content-fingerprint)).
-- **Content validation fields:** three read-only fields the archive sets in a version's metadata: `validatedRequiredVersions` (its required versions), and the booleans `contentValidationCompleted` and `contentValidationPassed` (see [dandi-schema](trusted-content-validation-details.md#dandi-schema)).
+- **Content validation fields:** three read-only fields the archive sets in a version's metadata: `validationRequiredVersions` (its required versions), and the booleans `contentValidationCompleted` and `contentValidationPassed` (see [dandi-schema](trusted-content-validation-details.md#dandi-schema)).
 - **Gating and shadow mode:** with gating on, the archive blocks publication unless the validation passed. With the worker running and gating off (shadow mode), results and the banner appear, but publication is not gated.
 
 # Flow
@@ -107,7 +107,7 @@ The changes in each repository can be summarized as:
 
 The main decisions are:
 
-- **Gating through the schema.** dandischema gains three read-only `Dandiset` fields: `validatedRequiredVersions`, and two booleans that are never `null`, `contentValidationCompleted` and `contentValidationPassed`. Its publication check requires both booleans to be `true` whenever `validatedRequiredVersions` is set, so the archive's existing publish gating blocks publication without a new check in the publish service (see [dandi-schema](trusted-content-validation-details.md#dandi-schema) and [Stamping](trusted-content-validation-details.md#stamping)).
+- **Gating through the schema.** dandischema gains three read-only `Dandiset` fields: `validationRequiredVersions`, and two booleans that are never `null`, `contentValidationCompleted` and `contentValidationPassed`. Its publication check requires both booleans to be `true` whenever `validationRequiredVersions` is set, so the archive's existing publish gating blocks publication without a new check in the publish service (see [dandi-schema](trusted-content-validation-details.md#dandi-schema) and [Stamping](trusted-content-validation-details.md#stamping)).
 - **An isolated worker.** The validators run in a separate worker that holds no database, bucket or Django credentials. Everything it needs comes with each job (see [Validation Worker](trusted-content-validation-worker.md)).
 - **Automatic validator updates.** No validator version is committed anywhere. New releases are picked up automatically, and the archive targets the newest version code the worker runs (see [Version updates](trusted-content-validation-worker.md#version-updates)).
 - **Whole-Dandiset runs.** A file's result can depend on other files, so results aren't cached from one job to the next, and every run validates the whole Dandiset (see [No caching across jobs](trusted-content-validation-details.md#no-caching-across-jobs)).
