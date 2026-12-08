@@ -1,3 +1,24 @@
+# v1.3.0 (Tue Dec 08 2026)
+
+#### 🚀 Enhancement
+
+- Track zarr upload URLS [#3018](https://github.com/dandi/dandi-archive/pull/3018) ([@jjnesbitt](https://github.com/jjnesbitt) [@naglepuff](https://github.com/naglepuff))
+
+#### 🐛 Bug Fix
+
+- Add Zenodo DOI badge to README [#3082](https://github.com/dandi/dandi-archive/pull/3082) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+- Add tiles for DANDI's companion apps to the home page [#3069](https://github.com/dandi/dandi-archive/pull/3069) ([@bendichter](https://github.com/bendichter))
+
+#### Authors: 5
+
+- Ben Dichter ([@bendichter](https://github.com/bendichter))
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+- Michael Nagler ([@naglepuff](https://github.com/naglepuff))
+
+---
+
 # v1.2.6 (Mon Nov 30 2026)
 
 #### 🐛 Bug Fix
