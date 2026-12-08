@@ -61,7 +61,7 @@ These are the parts of the archive this design builds on. Links point to dandi-a
 - **Source:** all six versions are read from the validator image that produced the record (see [Validator image](trusted-content-validation-worker.md#validator-image)). `dandischema` here is that image's dandischema, not the archive's own dandischema library or the metadata's `schemaVersion`.
 - **Sanity check:** every result whose origin is one of these validators carries the image's version of it as `origin.validator_version`. hdmf produces no results of its own, so its version is recorded alongside pynwb's (see [dandi-cli](#dandi-cli)).
 - **Order:** a version code lists the packages in the fixed order of `VALIDATOR_CODES` below, so equal maps always give identical codes.
-- **Plain releases only:** every version must be a proper semver `MAJOR.MINOR.PATCH` release made only of digits and periods (e.g. `0.75.0`). Together with the single-letter codes, this keeps `-` out of every entry, so a code is unambiguous. Anything else, such as a pre-release, dev or local version (e.g. `1.0rc1`, `0.75.0+12.gabc`) or a different number of parts, is rejected with an error naming the package and version.
+- **Plain releases only:** every version must be a proper semver `MAJOR.MINOR.PATCH` release made only of digits and periods (e.g. `0.75.0`). dandischema's `ValidatorVersions` requires the same of each version it holds (see [dandi-schema](#dandi-schema)), so metadata can only ever name such versions. The archive checks them earlier, when it builds or parses a version code, so a code that breaks the rule is refused before it is used anywhere. Together with the single-letter codes, this keeps `-` out of every entry, so a code is unambiguous. Anything else, such as a pre-release, dev or local version (e.g. `1.0rc1`, `0.75.0+12.gabc`) or a different number of parts, is rejected by the archive with an error naming the package and version.
 
 <details>
 <summary>Implementation</summary>
@@ -90,51 +90,109 @@ VALIDATOR_CODES = {
 
 ## dandi-schema
 
-Add a `ValidatorType` enum and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
+Add a `ValidatorVersions` model and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
 
-- **`validationRequiredVersions`:** the exact validator versions whose validation of the version's files decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
-- **`contentValidationCompleted`:** whether a validation with exactly those versions has completed for the version's current files.
-- **`contentValidationPassed`:** whether that completed validation found no `ERROR` or `CRITICAL` results.
+- **`validationRequiredVersions`:** the exact validator versions whose validation of the version's contents decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
+- **`contentValidationCompleted`:** whether a validation record with exactly those versions has completed for the version's current contents.
+- **`contentValidationPassed`:** whether that completed validation record found no `ERROR` or `CRITICAL` results.
 
-`ValidatorType`'s values are distribution names, the same as the `validator` values of dandi-cli's validation results, so the versions map and the records name packages alike. Map-valued fields keyed by an enum already exist (`BareAsset.digest: Dict[DigestType, str]`).
+`ValidatorVersions` has one required field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. A set of required versions therefore always names all six, and nothing else:
+
+- **Plain releases only.** Each version must match `MAJOR.MINOR.PATCH`, reusing dandischema's `VERSION_NUM_PATTERN` (`\d+\.\d+\.\d+`), so pre-release, post-release and local versions are rejected (see [Validator versions](#validator-versions)).
+- **No unknown validators.** Any other key is a validation error rather than being dropped, and the JSON schema sets `additionalProperties` to `false`.
+- **String form.** `str()` of a `ValidatorVersions` lists its versions as `name==version` pairs, which the publication error below uses.
 
 <details>
 <summary>Implementation</summary>
 
 ```python
-class ValidatorType(Enum):
-    """Packages whose versions identify a validation of a Dandiset's files"""
+class ValidatorVersions(DandiBaseModel):
+    """Exact versions of the validators that together identify a content validation
 
-    dandi = "dandi"
-    dandischema = "dandischema"
-    nwbinspector = "nwbinspector"
-    pynwb = "pynwb"
-    hdmf = "hdmf"
-    bids_validator_deno = "bids-validator-deno"
+    Each version is a plain ``MAJOR.MINOR.PATCH`` release, as installed in the
+    validation environment.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dandi: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="dandi-cli version",
+        description="Exact version of dandi-cli, which runs the validators and "
+        "checks the DANDI layout.",
+        json_schema_extra={"readOnly": True},
+    )
+    dandischema: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="dandischema version",
+        description="Exact version of the dandischema package.",
+        json_schema_extra={"readOnly": True},
+    )
+    nwbinspector: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="NWB Inspector version",
+        description="Exact version of the NWB Inspector.",
+        json_schema_extra={"readOnly": True},
+    )
+    pynwb: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="PyNWB version",
+        description="Exact version of PyNWB.",
+        json_schema_extra={"readOnly": True},
+    )
+    hdmf: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="HDMF version",
+        description="Exact version of HDMF, which PyNWB validation runs on.",
+        json_schema_extra={"readOnly": True},
+    )
+    bidsValidatorDeno: str = Field(
+        pattern=rf"^{VERSION_NUM_PATTERN}$",
+        title="BIDS validator version",
+        description="Exact version of bids-validator-deno.",
+        json_schema_extra={"readOnly": True},
+    )
+    schemaKey: Literal["ValidatorVersions"] = Field(
+        "ValidatorVersions", validate_default=True, json_schema_extra={"readOnly": True}
+    )
+
+    _ldmeta = {
+        "rdfs:subClassOf": ["prov:Entity"],
+        "nskey": DANDI_NSKEY,
+    }
+
+    def __str__(self) -> str:
+        validators = [
+            name
+            for name in type(self).model_fields
+            if name not in DandiBaseModel.model_fields
+        ]
+        versions = ", ".join(f"{name}=={getattr(self, name)}" for name in validators)
+        return versions
 
 
 class Dandiset(CommonModel):
     ...
-    validationRequiredVersions: Optional[Dict[ValidatorType, str]] = Field(
+    # Set at time of Dandiset creation; draft versions updated periodically across the archive
+    validationRequiredVersions: Optional[ValidatorVersions] = Field(
         None,
         title="Validator versions required for content validation",
-        description="Exact versions of the validators whose validation of this "
-        "version's files determines whether it can be published. Set by the archive, "
-        "which leaves it unset if it does not require content validation.",
+        description="Exact validator versions whose validation of this version's contents "
+        "determines whether it can be published. Unset if content validation is not required.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
     contentValidationCompleted: bool = Field(
         False,
         title="Content validation completed",
-        description="Whether a validation of this version's files with exactly "
-        "validationRequiredVersions has completed. Set by the archive.",
+        description="Whether a validation record for this version's contents with exactly "
+        "validationRequiredVersions has completed.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
     contentValidationPassed: bool = Field(
         False,
         title="Content validation passed",
-        description="Whether the completed validation of this version's files with "
-        "exactly validationRequiredVersions found no errors. Set by the archive.",
+        description="Whether the completed validation record for this version's contents "
+        "found no errors.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
 ```
@@ -155,7 +213,7 @@ A new `check_content_validation` validator rejects the fourth combination (passe
 
 Extend `Dandiset.check_publication_status` so that a published Dandiset with `validationRequiredVersions` set must have both booleans `true`. The error is reported against the boolean that is `false`, and names the required versions, for example:
 
-> contentValidationPassed is false: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bids-validator-deno==2.1.0 found errors, and it must pass before publishing
+> contentValidationPassed is false: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bidsValidatorDeno==2.1.0 found errors, and it must pass before publishing
 
 When `contentValidationCompleted` is `false`, the error is reported against it instead, and says that content validation "has not completed for the current files".
 
@@ -165,34 +223,28 @@ When `contentValidationCompleted` is `false`, the error is reported against it i
 Inside the branch for published Dandisets (the one where `datePublished` is set):
 
 ```python
-if self.validationRequiredVersions is not None and not (
-    self.contentValidationCompleted and self.contentValidationPassed
-):
-    versions = ", ".join(
-        f"{validator.value}=={version}"
-        for validator, version in self.validationRequiredVersions.items()
+requires_validation = self.validationRequiredVersions is not None
+if requires_validation and not self.contentValidationCompleted:
+    err(
+        "contentValidationCompleted",
+        f"contentValidationCompleted is false: content validation with "
+        f"{self.validationRequiredVersions} has not completed for the "
+        f"current files, and it must pass before publishing",
     )
-    if not self.contentValidationCompleted:
-        err(
-            "contentValidationCompleted",
-            f"contentValidationCompleted is false: content validation "
-            f"with {versions} has not completed for the current files, "
-            f"and it must pass before publishing",
-        )
-    else:
-        err(
-            "contentValidationPassed",
-            f"contentValidationPassed is false: content validation "
-            f"with {versions} found errors, and it must pass before "
-            f"publishing",
-        )
+elif requires_validation and not self.contentValidationPassed:
+    err(
+        "contentValidationPassed",
+        f"contentValidationPassed is false: content validation with "
+        f"{self.validationRequiredVersions} found errors, and it must "
+        f"pass before publishing",
+    )
 ```
 
-The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
+The `elif` relies on `check_content_validation`: a validation that passed has always completed. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
 
 </details>
 
-The fields go into schema version 0.8.1, which is not released yet, so they need no version bump of their own.
+The fields go into schema version 0.8.1 (`DANDI_SCHEMA_VERSION`), which is not released yet, so they need no version bump of their own.
 
 <details>
 <summary>Implementation</summary>
@@ -403,13 +455,14 @@ def _validation_fields(version: Version) -> dict | None:
         .first()
     )
     return {
-        'validationRequiredVersions': parse_version_code(version.required_validators),
+        'validationRequiredVersions': validator_versions_metadata(version.required_validators),
         # No complete row: no complete record for this content yet
         'contentValidationCompleted': row is not None,
         'contentValidationPassed': row is not None and row.success,
     }
 ```
 
+- **Versions.** `validator_versions_metadata` parses the version code and returns it as `ValidatorVersions` metadata: the same six versions under the model's field names (`bids-validator-deno` becomes `bidsValidatorDeno`), plus `"schemaKey": "ValidatorVersions"`.
 - **Writes.** The helper merges the fields into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata changes are to these fields, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
 - **Concurrency.** The concurrent `aggregate_assets_summary` task already uses optimistic concurrency on `metadata`, so it retries if stamping changed the metadata underneath it.
 
@@ -548,7 +601,7 @@ How a draft's `Version.status` changes. These assume gating is on.
 
 The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering. The worker's part in steps 4 to 8 is under its [Rollout](trusted-content-validation-worker.md#rollout).
 
-1. **dandi-schema:** release with the changes under [dandi-schema](#dandi-schema).
+1. **dandi-schema:** merge the [`trusted-validation-1`](https://github.com/dandi/dandi-schema/tree/trusted-validation-1) branch into `master`, then release with the changes under [dandi-schema](#dandi-schema). [dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455) was merged into that branch, not into `master`.
 2. **datalad-fuse:** release with the remfile backend, so the dandi-cli release can depend on it (see [dandi-cli](#dandi-cli)).
 3. **dandi-cli:** release with the changes under [dandi-cli](#dandi-cli).
 4. **dandi-infrastructure:** add the gating variable as `"false"` (see [dandi-infrastructure](#dandi-infrastructure)), and create the worker apps.
