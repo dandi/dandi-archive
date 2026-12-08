@@ -62,13 +62,13 @@ jobs:
       matrix:
         python:
           - "3.13"
-        dandi-version:
+        dandi-cli-version:
           - release
           - master
         include:
           # The oldest dandi-cli that /api/info/ announces as supported
           - python: ${{ needs.build-image.outputs.cli-minimal-python }}
-            dandi-version: minimal
+            dandi-cli-version: ${{ needs.build-image.outputs.cli-minimal-version }}
     env:
       DANDI_TESTS_PULL_DOCKER_COMPOSE: 0
       UV_PYTHON: ${{ matrix.python }}
@@ -84,32 +84,31 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
 
-      - name: Run dandi-api tests in dandi-cli
-        if: matrix.dandi-version == 'release'
-        run: >
-          uvx --with dandi[test]
-          pytest --pyargs -v -s --dandi-api dandi
-        env:
-          DANDI_TESTS_PERSIST_DOCKER_COMPOSE: "1"
-
-      - name: Run dandi-api tests in dandi-cli
-        if: matrix.dandi-version == 'master'
-        run: >
-          uvx --with "dandi[test] @ git+https://github.com/dandi/dandi-cli"
-          pytest --pyargs -v -s --dandi-api dandi
-        env:
-          DANDI_TESTS_PERSIST_DOCKER_COMPOSE: "1"
-
-      - name: Run dandi-api tests in dandi-cli
-        if: matrix.dandi-version == 'minimal'
+      - name: Select dandi-cli ${{ matrix.dandi-cli-version }}
         run: |
-          # Old dandi-cli releases run services from images that no longer work,
-          # so run the ones later releases run instead:
-          # - MinIO before 0.80.1: minio/minio left Docker Hub, and quay.io/minio
-          #   needs a login;
-          # - RabbitMQ before 0.75.0: rabbitmq:management is RabbitMQ 4.4 by now,
-          #   which refuses the transient non-exclusive queues Celery declares.
-          cat > "$RUNNER_TEMP/services.yml" <<'EOF'
+          # What follows "dandi" in the requirement to test
+          case "$DANDI_CLI_VERSION" in
+            release) spec= ;;
+            master) spec='@ git+https://github.com/dandi/dandi-cli' ;;
+            *) spec="==$DANDI_CLI_VERSION" ;;
+          esac
+          echo "DANDI_CLI_SPEC=$spec" >> "$GITHUB_ENV"
+
+          if [[ $spec == ==* ]]; then
+            # TODO: remove this override (and this check) once cli-minimal-version
+            # is 0.80.1 or later, whose own docker-compose.yml runs these images
+            if printf '%s\n' 0.80.1 "$DANDI_CLI_VERSION" | sort -C -V; then
+              echo "::error::dandi-cli $DANDI_CLI_VERSION runs working images itself; remove the override of its docker-compose.yml from this workflow"
+              exit 1
+            fi
+            # Older dandi-cli releases run services from images that no longer
+            # work, so run the ones later releases run instead:
+            # - MinIO before 0.80.1: minio/minio left Docker Hub, and
+            #   quay.io/minio needs a login;
+            # - RabbitMQ before 0.75.0: rabbitmq:management is RabbitMQ 4.4 by
+            #   now, which refuses the transient non-exclusive queues Celery
+            #   declares.
+            cat > "$RUNNER_TEMP/services.yml" <<'EOF'
           services:
             minio:
               image: bitnamilegacy/minio:latest
@@ -117,24 +116,29 @@ jobs:
             rabbitmq:
               image: rabbitmq:4.2-management
           EOF
-          COMPOSE_FILE="docker-compose.yml:$RUNNER_TEMP/services.yml" \
-            uvx --with "dandi[test]==$CLI_MINIMAL_VERSION" \
-            pytest --pyargs -v -s --dandi-api dandi
+            echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP/services.yml" >> "$GITHUB_ENV"
+          fi
+        env:
+          DANDI_CLI_VERSION: ${{ matrix.dandi-cli-version }}
+
+      - name: Run dandi-api tests in dandi-cli
+        run: >
+          uvx --with "dandi[test]$DANDI_CLI_SPEC"
+          pytest --pyargs -v -s --dandi-api dandi
         env:
           DANDI_TESTS_PERSIST_DOCKER_COMPOSE: "1"
-          CLI_MINIMAL_VERSION: ${{ needs.build-image.outputs.cli-minimal-version }}
 
       - name: Dump Docker Compose logs
         if: failure()
         run: |
-          DANDI_PATH=$(uv run --with dandi python -c "import dandi; import os; print(os.path.dirname(dandi.__file__))")
+          DANDI_PATH=$(uv run --with "dandi$DANDI_CLI_SPEC" python -c "import dandi; import os; print(os.path.dirname(dandi.__file__))")
           docker compose \
             -f "$DANDI_PATH/tests/data/dandiarchive-docker/docker-compose.yml" \
             logs --timestamps
 
       - name: Shut down Docker Compose
         run: |
-          DANDI_PATH=$(uv run --with dandi python -c "import dandi; import os; print(os.path.dirname(dandi.__file__))")
+          DANDI_PATH=$(uv run --with "dandi$DANDI_CLI_SPEC" python -c "import dandi; import os; print(os.path.dirname(dandi.__file__))")
           docker compose \
             -f "$DANDI_PATH/tests/data/dandiarchive-docker/docker-compose.yml" \
             down -v
