@@ -96,7 +96,7 @@ The changes in each repository can be summarized as:
 
 | Repository | Change |
 |---|---|
-| [dandi-schema](trusted-content-validation-details.md#dandi-schema) | A `ValidatorType` enum, three read-only `Dandiset` fields and one publication rule ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)) |
+| [dandi-schema](trusted-content-validation-details.md#dandi-schema) | A `ValidatorVersions` model, three read-only `Dandiset` fields and one publication rule ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)) |
 | [dandi-archive](trusted-content-validation-details.md#dandi-archive) | One table, a reconciler task, new `Version` columns with a one-off backfill, a few lines in draft validation and publishing, `/versions/{version}/info/` fields, a banner, a daily check |
 | [dandi-infrastructure](trusted-content-validation-details.md#dandi-infrastructure) | One config var on the archive app |
 | [dandi-cli](trusted-content-validation-details.md#dandi-cli) | A release with the streaming stack and small fixes |
@@ -147,7 +147,7 @@ Once a draft's files change, the whole Dandiset is validated with the latest val
 - **A dedicated publish check in the archive instead of a schema rule.** This would need changes to `Version.publishable` and `_lock_dandiset_for_publishing`, a new exception, and frontend gating, all of which the schema rule reuses. The schema rule also makes the requirement visible to anyone validating DANDI metadata.
 - **One tri-state field instead of two booleans.** An earlier draft had a single `validatedBy` field: `null` when no validation had completed, `false` when it failed and `true` when it passed. Two booleans that are never `null` say "not completed" explicitly, instead of overloading `null`, which also stands for an absent field.
 - **Store full records in the archive database.** They are large, and it would tie the archive to dandi-cli's record model, which rejects unknown enum values.
-- **A richer provenance object**, e.g. a `ValidationActivity(Activity)` with `Software` entries in `wasAssociatedWith`, mirroring `publishedBy: PublishActivity`. It is more expressive, but the map and booleans are simpler to look up and to enforce in `check_publication_status`.
+- **A richer provenance object**, e.g. a `ValidationActivity(Activity)` with `Software` entries in `wasAssociatedWith`, mirroring `publishedBy: PublishActivity`. It is more expressive, but the flat `ValidatorVersions` object and the booleans are simpler to look up and to enforce in `check_publication_status`.
 
 Alternatives for where and how the validators run are discussed in the worker's [Alternatives to consider](trusted-content-validation-worker.md#alternatives-to-consider).
 
