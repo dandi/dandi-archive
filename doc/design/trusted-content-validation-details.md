@@ -601,7 +601,7 @@ How a draft's `Version.status` changes. These assume gating is on.
 
 The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering. The worker's part in steps 4 to 8 is under its [Rollout](trusted-content-validation-worker.md#rollout).
 
-1. **dandi-schema:** release with the changes under [dandi-schema](#dandi-schema).
+1. **dandi-schema:** merge the [`trusted-validation-1`](https://github.com/dandi/dandi-schema/tree/trusted-validation-1) branch into `master`, then release with the changes under [dandi-schema](#dandi-schema). [dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455) was merged into that branch, not into `master`.
 2. **datalad-fuse:** release with the remfile backend, so the dandi-cli release can depend on it (see [dandi-cli](#dandi-cli)).
 3. **dandi-cli:** release with the changes under [dandi-cli](#dandi-cli).
 4. **dandi-infrastructure:** add the gating variable as `"false"` (see [dandi-infrastructure](#dandi-infrastructure)), and create the worker apps.

@@ -131,7 +131,7 @@ Once a draft's files change, the whole Dandiset is validated with the latest val
 
 [Rollout details](trusted-content-validation-details.md#rollout-details) gives the specifics of each step, and the worker's [Rollout](trusted-content-validation-worker.md#rollout) its part in them.
 
-1. **dandi-schema:** release the schema changes.
+1. **dandi-schema:** merge the `trusted-validation-1` branch, which holds the schema changes, into `master`, then release them.
 2. **datalad-fuse:** release the remfile backend.
 3. **dandi-cli:** release the streaming stack and fixes.
 4. **dandi-infrastructure:** add the worker app, with no dynos running yet, staging first.
