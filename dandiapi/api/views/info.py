@@ -12,6 +12,13 @@ from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+# The oldest dandi-cli release this server supports, and the Pythons that release
+# runs on (test_info.py checks this against its PyPI metadata).  CI tests that
+# release, on the oldest of those Pythons, against this server: the "minimal" job
+# of .github/workflows/cli-integration.yml reads both lines, so keep their form.
+CLI_MINIMAL_VERSION = '0.74.0'
+CLI_REQUIRES_PYTHON = '>=3.10'
+
 
 def get_schema_url():
     """Get the URL for the schema based on current server deployment."""
@@ -85,8 +92,8 @@ def info_view(request):
             'schema_url': get_schema_url(),
             'allowed_schema_versions': ALLOWED_INPUT_SCHEMAS,
             'version': importlib.metadata.version('dandiapi'),
-            'cli-minimal-version': '0.74.0',
-            'cli-requires-python': '>=3.10',
+            'cli-minimal-version': CLI_MINIMAL_VERSION,
+            'cli-requires-python': CLI_REQUIRES_PYTHON,
             'cli-bad-versions': [],
             'services': {
                 'api': {'url': api_url},

@@ -18,11 +18,24 @@ permissions:
 jobs:
   build-image:
     runs-on: ubuntu-24.04
+    outputs:
+      cli-minimal-version: ${{ steps.cli-minimal.outputs.version }}
+      cli-minimal-python: ${{ steps.cli-minimal.outputs.python }}
     steps:
       - name: Check out this repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # fetch history for all branches and tags
+
+      - name: Read the oldest supported dandi-cli and its oldest Python
+        id: cli-minimal
+        run: |
+          info=dandiapi/api/views/info.py
+          version=$(grep -oP "^CLI_MINIMAL_VERSION = '\K[^']+(?='$)" "$info")
+          python=$(grep -oP "^CLI_REQUIRES_PYTHON = '>=\K\d+\.\d+(?='$)" "$info")
+          echo "dandi-cli $version on Python $python"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "python=$python" >> "$GITHUB_OUTPUT"
 
       - name: Build Docker image
         run: |
@@ -52,8 +65,13 @@ jobs:
         dandi-version:
           - release
           - master
+        include:
+          # The oldest dandi-cli that /api/info/ announces as supported
+          - python: ${{ needs.build-image.outputs.cli-minimal-python }}
+            dandi-version: minimal
     env:
       DANDI_TESTS_PULL_DOCKER_COMPOSE: 0
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - name: Download Docker image tarball
         uses: actions/download-artifact@v8
@@ -81,6 +99,30 @@ jobs:
           pytest --pyargs -v -s --dandi-api dandi
         env:
           DANDI_TESTS_PERSIST_DOCKER_COMPOSE: "1"
+
+      - name: Run dandi-api tests in dandi-cli
+        if: matrix.dandi-version == 'minimal'
+        run: |
+          # Old dandi-cli releases run services from images that no longer work,
+          # so run the ones later releases run instead:
+          # - MinIO before 0.80.1: minio/minio left Docker Hub, and quay.io/minio
+          #   needs a login;
+          # - RabbitMQ before 0.75.0: rabbitmq:management is RabbitMQ 4.4 by now,
+          #   which refuses the transient non-exclusive queues Celery declares.
+          cat > "$RUNNER_TEMP/services.yml" <<'EOF'
+          services:
+            minio:
+              image: bitnamilegacy/minio:latest
+              command: !reset null
+            rabbitmq:
+              image: rabbitmq:4.2-management
+          EOF
+          COMPOSE_FILE="docker-compose.yml:$RUNNER_TEMP/services.yml" \
+            uvx --with "dandi[test]==$CLI_MINIMAL_VERSION" \
+            pytest --pyargs -v -s --dandi-api dandi
+        env:
+          DANDI_TESTS_PERSIST_DOCKER_COMPOSE: "1"
+          CLI_MINIMAL_VERSION: ${{ needs.build-image.outputs.cli-minimal-version }}
 
       - name: Dump Docker Compose logs
         if: failure()
