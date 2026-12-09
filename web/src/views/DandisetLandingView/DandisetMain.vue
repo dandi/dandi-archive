@@ -104,7 +104,7 @@
             />
             <span
               :class="`
-                font-weight-bold text-no-wrap
+                font-weight-bold
                 ${currentDandiset.version === 'draft' ? 'orange' : 'blue'}--text text--darken-4
               `"
             >
