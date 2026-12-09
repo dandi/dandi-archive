@@ -148,7 +148,7 @@
                     </template>
                   </v-icon>
                 </template>
-                <!-- Wrap long names: they share a subject/session prefix, so the end is what tells them apart. -->
+                <!-- Wrap long names: many filenames will share a prefix due to how `dandi organize` works. -->
                 <v-list-item-title
                   :title="item.name"
                   class="text-wrap text-break"
