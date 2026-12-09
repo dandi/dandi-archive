@@ -33,7 +33,7 @@ This document and the details treat the worker as a black box. They assume only 
   {"dandi": "0.75.0", "dandischema": "0.12.0", "nwbinspector": "0.7.1", "pynwb": "3.1.0", "hdmf": "4.1.0", "bids-validator-deno": "2.1.0"}
   ```
 
-- **Version code:** a short, readable string form of validator versions: each package's one-letter code followed by its version, joined by `-`. For the map above: `d0.75.0-s0.12.0-n0.7.1-p3.1.0-h4.1.0-b2.1.0`. It names the validator image the worker runs, and is part of each record's path in the bucket (see [Validator versions](trusted-content-validation-details.md#validator-versions) for the exact format).
+- **Version code:** a short, readable string form of validator versions: each package's one-letter code followed by its version, written one after another without separators. For the map above: `d0.75.0s0.12.0n0.7.1p3.1.0h4.1.0b2.1.0`. It names the validator image the worker runs, and is part of each record's path in the bucket (see [Validator versions](trusted-content-validation-details.md#validator-versions) for the exact format).
 - **Worker:** the service that runs the validators for the archive, kept apart from the archive's database and credentials (see [Validation Worker](trusted-content-validation-worker.md)).
 - **Validation job:** a request, queued by the archive, to validate one draft's current files with one version code.
 - **Record:** the full output of one validation run, listing every error, warning and hint, stored in the archive bucket with its provenance. A summary of it goes in the database.
