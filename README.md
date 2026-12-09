@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.7525935.svg)](https://doi.org/10.5281/zenodo.7525935)
 
-![](https://about.dandiarchive.org/assets/dandi_logo.svg)
+![DANDI logo](web/src/assets/logo.svg)
 
 ## DANDI: Distributed Archives for Neurophysiology Data Integration
 
