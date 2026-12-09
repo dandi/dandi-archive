@@ -22,6 +22,7 @@
         <a
           v-if="href"
           :href="href"
+          style="color: inherit;"
         >
           {{ name }}</a>
         <span v-else>
