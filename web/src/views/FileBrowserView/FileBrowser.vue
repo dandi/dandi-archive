@@ -148,7 +148,12 @@
                     </template>
                   </v-icon>
                 </template>
-                <v-list-item-title :title="item.name">
+                <!-- Wrap long names: many filenames will share a prefix due to how `dandi organize` works. -->
+                <v-list-item-title
+                  :title="item.name"
+                  class="text-wrap text-break"
+                  style="hyphens: none;"
+                >
                   {{ item.name }}
                 </v-list-item-title>
 
