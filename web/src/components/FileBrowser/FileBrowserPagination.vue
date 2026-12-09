@@ -3,7 +3,7 @@
     class="d-flex justify-center align-center text-center"
   >
     <v-btn
-      :class="isXsDisplay ? 'mx-1' : 'mx-2'"
+      class="mx-1 mx-sm-2"
       :min-width="isXsDisplay ? 44 : undefined"
       color="white"
       :disabled="page === 1 || !pageIsValid(page)"
@@ -12,7 +12,7 @@
       <v-icon>mdi-chevron-double-left</v-icon>
     </v-btn>
     <v-btn
-      :class="isXsDisplay ? 'mx-1' : 'mx-2'"
+      class="mx-1 mx-sm-2"
       :min-width="isXsDisplay ? 44 : undefined"
       color="white"
       :disabled="page === 1 || !pageIsValid(page)"
@@ -37,7 +37,7 @@
 
     <span class="text-no-wrap">of {{ pageCount }}</span>
     <v-btn
-      :class="isXsDisplay ? 'mx-1' : 'mx-2'"
+      class="mx-1 mx-sm-2"
       :min-width="isXsDisplay ? 44 : undefined"
       color="white"
       :disabled="page === pageCount || !pageIsValid(page)"
@@ -46,7 +46,7 @@
       <v-icon>mdi-chevron-right</v-icon>
     </v-btn>
     <v-btn
-      :class="isXsDisplay ? 'mx-1' : 'mx-2'"
+      class="mx-1 mx-sm-2"
       :min-width="isXsDisplay ? 44 : undefined"
       color="white"
       :disabled="page === pageCount || !pageIsValid(page)"
