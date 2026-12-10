@@ -67,6 +67,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # Reject blocked clients first, so they consume as little as possible
+    'dandiapi.api.middleware.BlockedUserAgentMiddleware',
     # CorsMiddleware must be added before other response-generating middleware,
     # so it can potentially add CORS headers to those responses too.
     'corsheaders.middleware.CorsMiddleware',
@@ -235,6 +237,11 @@ DANDI_DOI_API_PASSWORD: str | None = env.str('DJANGO_DANDI_DOI_API_PASSWORD', de
 DANDI_DOI_PUBLISH: bool = env.bool('DJANGO_DANDI_DOI_PUBLISH', default=False)
 
 DANDI_VALIDATION_JOB_INTERVAL: int = env.int('DJANGO_DANDI_VALIDATION_JOB_INTERVAL', default=60)
+
+# Requests are rejected if their "User-Agent" contains any of these (case-insensitive) strings.
+DANDI_BLOCKED_USER_AGENTS: list[str] = env.list(
+    'DJANGO_DANDI_BLOCKED_USER_AGENTS', cast=str, default=[]
+)
 
 DANDI_AUTO_APPROVE_USERS = False
 
