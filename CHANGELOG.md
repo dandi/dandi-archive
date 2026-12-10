@@ -1,3 +1,42 @@
+# v1.3.1 (Thu Dec 10 2026)
+
+:tada: This release contains work from new contributors! :tada:
+
+Thanks for all your work!
+
+:heart: Qing Shi ([@aliceshi0804](https://github.com/aliceshi0804))
+
+:heart: Yaroslav Halchenko (AI-driven) ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+#### 🐛 Bug Fix
+
+- Add middleware to block requests by user agent [#3089](https://github.com/dandi/dandi-archive/pull/3089) ([@jjnesbitt](https://github.com/jjnesbitt))
+- Keep the file browser's page counter readable on phones [#3052](https://github.com/dandi/dandi-archive/pull/3052) ([@bendichter](https://github.com/bendichter) [@naglepuff](https://github.com/naglepuff))
+- Keep the logged-in header in one row on phones [#3053](https://github.com/dandi/dandi-archive/pull/3053) ([@bendichter](https://github.com/bendichter))
+- Use the schema's titles for Assets Summary labels [#3044](https://github.com/dandi/dandi-archive/pull/3044) ([@bendichter](https://github.com/bendichter))
+- Stack footer columns on phones [#3034](https://github.com/dandi/dandi-archive/pull/3034) ([@bendichter](https://github.com/bendichter))
+- Show every search result's stats on phones [#3054](https://github.com/dandi/dandi-archive/pull/3054) ([@bendichter](https://github.com/bendichter))
+- Remove horizontal scroll on Dandiset pages on phones [#3033](https://github.com/dandi/dandi-archive/pull/3033) ([@bendichter](https://github.com/bendichter))
+- Remove horizontal scroll on the home page [#3055](https://github.com/dandi/dandi-archive/pull/3055) ([@bendichter](https://github.com/bendichter))
+- Give the home stats link and file browser breadcrumb the site's colors [#3062](https://github.com/dandi/dandi-archive/pull/3062) ([@bendichter](https://github.com/bendichter) [@naglepuff](https://github.com/naglepuff))
+- Wrap long file names in the file browser [#3061](https://github.com/dandi/dandi-archive/pull/3061) ([@bendichter](https://github.com/bendichter) [@waxlamp](https://github.com/waxlamp))
+- Keep Assets Summary link buttons beside their item [#3045](https://github.com/dandi/dandi-archive/pull/3045) ([@bendichter](https://github.com/bendichter))
+- Fix contributor chip spacing on Dandiset pages [#2977](https://github.com/dandi/dandi-archive/pull/2977) ([@aliceshi0804](https://github.com/aliceshi0804) [@jjnesbitt](https://github.com/jjnesbitt))
+- Drop the leading dash from funding award numbers [#3043](https://github.com/dandi/dandi-archive/pull/3043) ([@bendichter](https://github.com/bendichter))
+- Fix broken logo in README and account pages [#3086](https://github.com/dandi/dandi-archive/pull/3086) ([@yarikoptic](https://github.com/yarikoptic) [@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+#### Authors: 7
+
+- Ben Dichter ([@bendichter](https://github.com/bendichter))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Michael Nagler ([@naglepuff](https://github.com/naglepuff))
+- Qing Shi ([@aliceshi0804](https://github.com/aliceshi0804))
+- Roni Choudhury ([@waxlamp](https://github.com/waxlamp))
+- Yaroslav Halchenko ([@yarikoptic](https://github.com/yarikoptic))
+- Yaroslav Halchenko (AI-driven) ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+---
+
 # v1.3.0 (Tue Dec 08 2026)
 
 #### 🚀 Enhancement
