@@ -148,10 +148,9 @@ REST_FRAMEWORK['DEFAULT_PAGINATION_CLASS'] = 'dandiapi.api.views.pagination.Dand
 REST_FRAMEWORK['EXCEPTION_HANDLER'] = 'dandiapi.drf_utils.rewrap_django_core_exceptions'
 
 # Throttling configuration
-# TODO: Uncomment once throttling is re-enabled
-# REST_FRAMEWORK['DEFAULT_THROTTLE_CLASSES'] = [
-#     'rest_framework.throttling.AnonRateThrottle',
-# ]
+REST_FRAMEWORK['DEFAULT_THROTTLE_CLASSES'] = [
+    'rest_framework.throttling.AnonRateThrottle',
+]
 
 # By default, set request rate limit to a very high number, effectively disabling it.
 # This is done to preserve the rate limiting behavior between dev and prod,
@@ -160,10 +159,11 @@ REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
     'anon': f'{sys.maxsize}/minute',
 }
 
-CACHES = {
+# The cache stores the request history used for rate limiting.
+# This is local to each process, production overrides it with a shared cache (redis).
+CACHES: dict[str, dict[str, Any]] = {
     'default': {
-        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-        'LOCATION': 'dandi_cache_table',
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
     }
 }
 

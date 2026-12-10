@@ -41,6 +41,7 @@ dependencies = [
   # Production-only
   "django-s3-file-field[s3]==1.1.0",
   "django-storages[s3]==1.14.6",
+  "redis==8.1.0",
   "sentry-sdk[celery,django,pure_eval]==2.58.0",
   "gunicorn==25.3.0",
   # Development-only, but required

@@ -45,6 +45,11 @@ STORAGES['default'] = {
 REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
     'anon': '500/minute',
 }
+# Rate limits must be shared by every web process, so use Redis in production
+CACHES['default'] = {
+    'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+    'LOCATION': env.str('DJANGO_REDIS_URL'),
+}
 
 
 DANDI_DEV_EMAIL: str = env.str('DJANGO_DANDI_DEV_EMAIL')
