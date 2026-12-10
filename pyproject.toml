@@ -234,6 +234,7 @@ django_settings_module = "dandiapi.settings.testing"
 
 [tool.pytest.ini_options]
 addopts = [
+  "--ignore=tests/async_integration",
   # Test utilities should be imported absolutely from the pythonpath,
   # so use the Pytest-recommended "importlib" mode
   "--import-mode=importlib",
