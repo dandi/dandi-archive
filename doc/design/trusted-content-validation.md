@@ -4,6 +4,8 @@ Authors: Cody Baker
 
 Status: proposal
 
+**Decision needed:** two strategies for the dandi-schema change are open, and the team needs to choose one (see [Schema strategies](#schema-strategies)). The rest of this document describes the first, which is the current proposal.
+
 This is the summary of the design. Two companion documents go into more depth:
 
 - [Trusted Content Validation: Details](trusted-content-validation-details.md) specifies each change to dandi-schema, dandi-archive and dandi-cli.
@@ -19,6 +21,7 @@ This document and the details treat the worker as a black box. They assume only 
   - [Goals](#goals)
   - [Summary](#summary)
 - [Proposed solution](#proposed-solution)
+  - [Schema strategies](#schema-strategies)
   - [Publication latency (accepted trade-off)](#publication-latency-accepted-trade-off)
   - [Old files vs. new checks (accepted trade-off)](#old-files-vs-new-checks-accepted-trade-off)
 - [Proposed Rollout Order](#proposed-rollout-order)
@@ -96,7 +99,7 @@ The changes in each repository can be summarized as:
 
 | Repository | Change |
 |---|---|
-| [dandi-schema](trusted-content-validation-details.md#dandi-schema) | A `ValidatorVersions` model, three read-only `Dandiset` fields and one publication rule ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)) |
+| [dandi-schema](trusted-content-validation-details.md#dandi-schema) | A `ValidatorVersions` model, three read-only `Dandiset` fields and one publication rule ([dandi/dandi-schema#456](https://github.com/dandi/dandi-schema/pull/456)), or a single `validationRecordPath` field ([dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458)) |
 | [dandi-archive](trusted-content-validation-details.md#dandi-archive) | One table, a reconciler task, new `Version` columns with a one-off backfill, a few lines in draft validation and publishing, `/versions/{version}/info/` fields, a banner, a daily check |
 | [dandi-infrastructure](trusted-content-validation-details.md#dandi-infrastructure) | One config var on the archive app |
 | [dandi-cli](trusted-content-validation-details.md#dandi-cli) | A release with the streaming stack and small fixes |
@@ -115,6 +118,19 @@ The main decisions are:
 - **Everything kept.** Summary rows and bucket records are never deleted, and each run keeps its own record (see [Summary table](trusted-content-validation-details.md#summary-table) and [Record storage](trusted-content-validation-details.md#record-storage)).
 - **What owners see.** After a file change, the landing page shows that validation is queued or running, with its progress. Once gating is on, publishing waits for the result: a pass enables it, and errors block it. Errors and warnings are counted in a banner and listed in the existing validation dialog, and fixing the files starts a new run. Metadata-only edits keep the existing result and start no run. If a run cannot complete, staff are notified and can re-run it, or override a result they judge a false positive, which updates the draft's status (see [Frontend](trusted-content-validation-details.md#frontend) and [Management commands](trusted-content-validation-details.md#management-commands)).
 
+## Schema strategies
+
+The team needs to choose between two ways to record the result in a version's metadata:
+
+| | Content validation fields ([#456](https://github.com/dandi/dandi-schema/pull/456)) | Validation record path ([#458](https://github.com/dandi/dandi-schema/pull/458)) |
+|---|---|---|
+| **Schema** | A `ValidatorVersions` model and three fields: the required versions, and whether a validation with them completed and passed | One field: the bucket key or prefix of the record for the required version code and content fingerprint |
+| **Gating** | A schema publication rule, so the archive's existing draft validation blocks publishing | A new publish check in the archive, which blocks publishing if no record exists at the path or the record has errors |
+| **Source of truth** | Booleans the archive stamps into metadata from its summary table | The record itself |
+| **Validator updates** | The archive re-stamps the required versions | The archive updates the path for all drafts in one operation |
+
+The rest of this document describes the content validation fields. [Alternative: a validation record path](trusted-content-validation-details.md#alternative-a-validation-record-path) gives the details of the other strategy.
+
 ## Publication latency (accepted trade-off)
 
 After a content change, the owner can publish only once the worker has validated the new content: the queue wait plus a full validation of the Dandiset. Embargoed drafts are validated too, and their record carries over at unembargo because the fingerprint doesn't change, so publishing right after unembargo is not delayed. This delay is accepted in exchange for publishing only validated content.
@@ -131,7 +147,7 @@ Once a draft's files change, the whole Dandiset is validated with the latest val
 
 [Rollout details](trusted-content-validation-details.md#rollout-details) gives the specifics of each step, and the worker's [Rollout](trusted-content-validation-worker.md#rollout) its part in them.
 
-1. **dandi-schema:** merge the `trusted-validation-1` branch, which holds the schema changes, into `master`, then release them.
+1. **dandi-schema:** choose a [schema strategy](#schema-strategies), merge its pull request into `master`, then release it.
 2. **datalad-fuse:** release the remfile backend.
 3. **dandi-cli:** release the streaming stack and fixes.
 4. **dandi-infrastructure:** add the worker app, with no dynos running yet, staging first.

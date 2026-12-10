@@ -14,6 +14,7 @@ The worker that runs the validators, and how it is set up, are described in [Tru
 - [Validator versions](#validator-versions)
 - [Proposed solution](#proposed-solution)
   - [dandi-schema](#dandi-schema)
+    - [Alternative: a validation record path](#alternative-a-validation-record-path)
   - [dandi-archive](#dandi-archive)
     - [Content fingerprint](#content-fingerprint)
     - [Required versions](#required-versions)
@@ -89,6 +90,8 @@ VALIDATOR_CODES = {
 # Proposed solution
 
 ## dandi-schema
+
+Two strategies for the schema change are open, and the team needs to choose one (see [Alternative: a validation record path](#alternative-a-validation-record-path)). The rest of this document describes the first, which is the current proposal.
 
 Add a `ValidatorVersions` model and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
 
@@ -252,6 +255,26 @@ The fields go into schema version 0.8.1 (`DANDI_SCHEMA_VERSION`), which is not r
 `migrate()` drops the three fields when downgrading below 0.8.1, even when they are set (`LOSSY_DOWNGRADES`): the archive derives them, and re-stamps them anyway.
 
 </details>
+
+### Alternative: a validation record path
+
+The competing strategy adds a single read-only `Dandiset` field instead, set only by the archive ([dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458)):
+
+- **`validationRecordPath`:** the object key or prefix, in the archive bucket, of the content validation record of the version's files. It is a plain string, so it stays valid across instances that use different buckets.
+
+How the archive would use it:
+
+- **The path encodes the validation environment.** It would point at the record prefix for the required version code and content fingerprint, `dandisets/{id}/validation/{code}/{fingerprint}/` (see [Record storage](#record-storage)). When the validation target changes, the archive updates the path of every draft in one operation.
+- **No record means not validated.** If no record exists at the path, the version cannot be published.
+- **The record decides the result.** If a record exists, the archive reads it, and allows publishing only if it has no `ERROR` or `CRITICAL` results.
+
+Compared with the three fields:
+
+- **Smaller schema.** No `ValidatorVersions` model, no booleans and no publication rule. The versions remain readable from the version code in the path.
+- **Gating moves to the archive.** The schema cannot read the bucket, so it cannot enforce the result. The archive needs the dedicated publish check listed under the summary's [Alternatives to consider](trusted-content-validation.md#alternatives-to-consider), instead of the schema rule and [Stamping](#stamping)'s reuse of draft validation.
+- **The record is the source of truth.** No booleans are copied into metadata that could fall out of step with the record. Checking a version means reading its record.
+
+The field also goes into the unreleased 0.8.1, and `migrate()` drops it when downgrading below that.
 
 ## dandi-archive
 
@@ -601,7 +624,7 @@ How a draft's `Version.status` changes. These assume gating is on.
 
 The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering. The worker's part in steps 4 to 8 is under its [Rollout](trusted-content-validation-worker.md#rollout).
 
-1. **dandi-schema:** merge the [`trusted-validation-1`](https://github.com/dandi/dandi-schema/tree/trusted-validation-1) branch into `master`, then release with the changes under [dandi-schema](#dandi-schema). [dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455) was merged into that branch, not into `master`.
+1. **dandi-schema:** merge the chosen strategy into `master`, then release it. For the content validation fields, that is the [`trusted-validation-1`](https://github.com/dandi/dandi-schema/tree/trusted-validation-1) branch ([dandi/dandi-schema#456](https://github.com/dandi/dandi-schema/pull/456)), into which [dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455) was merged. For the validation record path, it is [dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458).
 2. **datalad-fuse:** release with the remfile backend, so the dandi-cli release can depend on it (see [dandi-cli](#dandi-cli)).
 3. **dandi-cli:** release with the changes under [dandi-cli](#dandi-cli).
 4. **dandi-infrastructure:** add the gating variable as `"false"` (see [dandi-infrastructure](#dandi-infrastructure)), and create the worker apps.
