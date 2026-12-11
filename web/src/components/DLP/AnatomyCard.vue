@@ -84,7 +84,10 @@
             metadata editor makes this dataset discoverable by anatomical location.
           </div>
         </v-banner-text>
-        <v-banner-actions v-if="!readonly">
+        <template
+          v-if="!readonly"
+          #actions
+        >
           <v-btn
             variant="outlined"
             @click="openMeditor"
@@ -92,7 +95,7 @@
             <v-icon>mdi-plus</v-icon>
             Add anatomical information
           </v-btn>
-        </v-banner-actions>
+        </template>
       </v-banner>
     </v-sheet>
   </v-card>

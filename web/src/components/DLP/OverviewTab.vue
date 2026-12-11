@@ -64,8 +64,10 @@
               No funding information provided.
             </div>
           </v-banner-text>
-          <v-spacer />
-          <v-banner-actions v-if="!readonly">
+          <template
+            v-if="!readonly"
+            #actions
+          >
             <v-btn
               variant="outlined"
               @click="openMeditorForNewFundingSource"
@@ -73,7 +75,7 @@
               <v-icon>mdi-plus</v-icon>
               Add funding information
             </v-btn>
-          </v-banner-actions>
+          </template>
         </v-banner>
       </template>
     </MetadataCard>
