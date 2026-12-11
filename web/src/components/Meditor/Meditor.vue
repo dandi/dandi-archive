@@ -273,7 +273,9 @@ import {
   // getTransactionsLocalStorage,
 } from './localStorage';
 import VJsfWrapper from './VJsfWrapper.vue';
-import { editorInterface, open, tab } from './state';
+import {
+  editorInterface, open, tab, setTab,
+} from './state';
 
 const store = useDandisetStore();
 
@@ -292,6 +294,9 @@ const invalidPermissionSnackbar = ref(false);
 // const loadFromLocalStoragePrompt = ref(false);
 
 editorInterface.value = new EditorInterface(schema.value, model.value as DandiModel);
+// The tab lives in shared state, but a new Meditor (i.e. a different dandiset/version)
+// should always start on the General tab.
+setTab();
 const {
   modelValid,
   basicSchema,
