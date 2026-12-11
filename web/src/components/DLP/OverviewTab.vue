@@ -54,16 +54,29 @@
         </div>
       </template>
       <template #emptyFallback>
-        <v-alert
-          variant="text"
+        <v-banner
           density="comfortable"
           class="mb-0 bg-blue-grey-lighten-5"
           icon="mdi-information-outline"
         >
-          <div class="font-weight-bold">
-            No funding information provided.
-          </div>
-        </v-alert>
+          <v-banner-text>
+            <div class="font-weight-bold">
+              No funding information provided.
+            </div>
+          </v-banner-text>
+          <template
+            v-if="!readonly"
+            #actions
+          >
+            <v-btn
+              variant="outlined"
+              @click="openMeditorForNewFundingSource"
+            >
+              <v-icon>mdi-plus</v-icon>
+              Add funding information
+            </v-btn>
+          </template>
+        </v-banner>
       </template>
     </MetadataCard>
 
@@ -252,6 +265,7 @@ import { useDisplay, useTheme } from 'vuetify';
 import MetadataCard from '@/components/DLP/MetadataCard.vue';
 import AnatomyCard from '@/components/DLP/AnatomyCard.vue';
 import { useDandisetStore } from '@/stores/dandiset';
+import { open, queueNewItem, setTab } from '@/components/Meditor/state';
 
 import type { ComputedRef, PropType } from 'vue';
 import type { AssociatedProjects, DandisetMetadata, RelatedResource, Protocol } from '@/types';
@@ -293,6 +307,7 @@ const display = useDisplay();
 
 const store = useDandisetStore();
 const currentDandiset = computed(() => store.dandiset);
+const readonly = computed(() => !store.userCanModifyDandiset);
 
 const contributors = computed(
   () => props.meta.contributor?.filter(
@@ -354,6 +369,12 @@ const contactPeople = computed(
     .filter((contributor) => contributor.roleName?.includes('dcite:ContactPerson'))
     .map((contributor) => contributor.name)),
 );
+
+function openMeditorForNewFundingSource() {
+  queueNewItem('contributor', { schemaKey: 'Organization', roleName: ['dcite:Funder'] });
+  setTab('contributor');
+  open.value = true;
+}
 
 let timer: number | undefined;
 onMounted(() => {
