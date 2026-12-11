@@ -120,6 +120,7 @@
             <v-switch
               v-model="hasAward"
               class="mb-4"
+              color="primary"
             >
               <template #label>
                 This Dandiset is associated with a research award/grant
