@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
-    "@tsconfig/node24": "24.0.5",
+    "@tsconfig/node26": "26.0.0",
     "@types/js-yaml": "4.0.9",
     "@types/lodash": "4.17.25",
     "@types/node": "24.13.3",
