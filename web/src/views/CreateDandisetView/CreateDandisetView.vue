@@ -8,6 +8,7 @@
         <div>
           <v-switch
             v-model="embargoed"
+            color="primary"
           >
             <template #label>
               Embargo this Dandiset
