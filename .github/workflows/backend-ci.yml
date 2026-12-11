@@ -75,3 +75,11 @@ jobs:
           uv run gunicorn --config gunicorn.conf.py --check-config dandiapi.wsgi
         env:
           DJANGO_SETTINGS_MODULE: dandiapi.settings.development
+
+  async-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run integration tests with a Celery worker
+        run: tests/async_integration/run.sh

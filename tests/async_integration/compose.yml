@@ -1,0 +1,76 @@
+x-archive: &archive
+  image: "${COMPOSE_PROJECT_NAME:?Run tests/async_integration/run.sh}-archive"
+  environment:
+    DJANGO_SETTINGS_MODULE: tests.async_integration.settings
+    DJANGO_DATABASE_URL: postgres://postgres:postgres@postgres:5432/django
+    DJANGO_CONN_MAX_AGE: "0"
+    DJANGO_CELERY_BROKER_URL: amqp://rabbitmq:5672/
+    DJANGO_MINIO_STORAGE_URL: http://minioAccessKey:minioSecretKey@minio:9000/async-integration
+    DJANGO_DANDI_WEB_APP_URL: http://archive:8085
+    DJANGO_DANDI_API_URL: http://archive:8000
+    DJANGO_DANDI_JUPYTERHUB_URL: http://archive:8085
+    DJANGO_DANDI_INSTANCE_NAME: ASYNC-TEST
+    DJANGO_DANDI_INSTANCE_IDENTIFIER: RRID:ABC_123456
+    DJANGO_DANDI_DOI_API_PREFIX: "10.80507"
+    DANDI_ASYNC_INTEGRATION: "1"
+    DANDI_ASYNC_CONTROL_DIR: /control
+    PYTHONPATH: /archive
+  volumes:
+    - control:/control
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: django
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host", "localhost", "--username", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    platform: "${DANDI_BROKER_PLATFORM:?Run tests/async_integration/run.sh}"
+    healthcheck:
+      # Probe AMQP without starting an Erlang client during broker initialization.
+      test: ["CMD", "bash", "-c", "true > /dev/tcp/127.0.0.1/5672"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+
+  minio:
+    image: bitnamilegacy/minio:latest
+    environment:
+      MINIO_ROOT_USER: minioAccessKey
+      MINIO_ROOT_PASSWORD: minioSecretKey
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+
+  worker:
+    <<: *archive
+    build:
+      context: ../..
+      dockerfile: tests/async_integration/Dockerfile
+    command:
+      - celery
+      - -A
+      - dandiapi.celery
+      - worker
+      - --pool=prefork
+      - --without-mingle
+      - --without-heartbeat
+      - --without-gossip
+      - --concurrency=2
+      - --queues=celery,calculate_sha256,ingest_zarr_archive,manifest-worker
+      - --loglevel=INFO
+
+  runner:
+    <<: *archive
+
+volumes:
+  control:
