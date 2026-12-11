@@ -1,4 +1,5 @@
-import { computed, ref, Ref } from 'vue';
+import { computed, ref } from 'vue';
+import type { Ref } from 'vue';
 import type { EditorInterface } from './editor';
 
 // NOTE: it would be better to use a single ref here instead of separate state/computed
