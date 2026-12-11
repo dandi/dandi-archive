@@ -206,6 +206,12 @@ DANDI_DEFERRED_INGESTION_RETRY_INTERVAL: timedelta = timedelta(
     seconds=env.int('DJANGO_DANDI_DEFERRED_INGESTION_RETRY_INTERVAL', default=300)
 )
 
+# The longest that a web request may run for. This same environment variable (and default) is used
+# by gunicorn.conf.py, which kills workers that exceed it.
+DANDI_REQUEST_TIMEOUT: timedelta = timedelta(
+    seconds=env.int('DJANGO_DANDI_REQUEST_TIMEOUT', default=15)
+)
+
 
 # Required environment variables
 DANDI_WEB_APP_URL = urlunparse(cast('ParseResult', env.url('DJANGO_DANDI_WEB_APP_URL')))
