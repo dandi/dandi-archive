@@ -23,9 +23,9 @@ TAG_REMOVAL_CHUNK_SIZE = 5000
 
 
 def _delete_object_tags(blob: str):
-    existing_tags: dict[str, str] = default_storage.get_tags(blob)
-    filtered_tags = {key: val for key, val in existing_tags.items() if key != 'embargoed'}
-    default_storage.put_tags(blob, filtered_tags)
+    # The database is authoritative for object tags, and an unembargoed object has none. Deleting
+    # them outright, rather than reading them first, halves the S3 requests per object.
+    default_storage.delete_tags(blob)
 
 
 def _delete_zarr_object_tags(zarr: str):
@@ -54,9 +54,7 @@ def _remove_dandiset_manifest_tags(dandiset: Dandiset):
     logger.info('Removing tags from dandiset %s', dandiset.identifier)
     for path in paths:
         try:
-            existing_tags: dict[str, str] = default_storage.get_tags(path)
-            filtered_tags = {key: val for key, val in existing_tags.items() if key != 'embargoed'}
-            default_storage.put_tags(path, filtered_tags)
+            default_storage.delete_tags(path)
         except default_storage.s3_client.exceptions.NoSuchKey:
             logger.info('\tManifest file not found at %s. Continuing...', path)
             continue
