@@ -8,6 +8,7 @@
         <div>
           <v-switch
             v-model="embargoed"
+            color="primary"
           >
             <template #label>
               Embargo this Dandiset
@@ -119,6 +120,7 @@
             <v-switch
               v-model="hasAward"
               class="mb-4"
+              color="primary"
             >
               <template #label>
                 This Dandiset is associated with a research award/grant

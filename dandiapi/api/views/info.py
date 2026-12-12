@@ -85,8 +85,8 @@ def info_view(request):
             'schema_url': get_schema_url(),
             'allowed_schema_versions': ALLOWED_INPUT_SCHEMAS,
             'version': importlib.metadata.version('dandiapi'),
-            'cli-minimal-version': '0.74.0',
-            'cli-requires-python': '>=3.10',
+            'cli-minimal-version': '0.85.0',
+            'cli-requires-python': '>=3.11',
             'cli-bad-versions': [],
             'services': {
                 'api': {'url': api_url},
