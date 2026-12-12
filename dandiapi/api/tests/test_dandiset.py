@@ -8,16 +8,19 @@ from dandischema.conf import get_instance_config
 from dandischema.consts import DANDI_SCHEMA_VERSION
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.files.storage import default_storage
 from django.utils import timezone
 from freezegun import freeze_time
 import pytest
 
 from dandiapi.api.asset_paths import add_asset_paths, add_version_asset_paths
+from dandiapi.api.manifests import all_manifest_filepaths
 from dandiapi.api.models import Dandiset, Version
 from dandiapi.api.services.permissions.dandiset import (
     get_dandiset_owners,
     get_visible_dandisets,
 )
+from dandiapi.api.tasks import write_manifest_files
 from dandiapi.api.tests.factories import (
     DandisetFactory,
     DraftVersionFactory,
@@ -1065,6 +1068,23 @@ def test_dandiset_rest_delete_with_zarrs(
     response = api_client.delete(f'/api/dandisets/{draft_version.dandiset.identifier}/')
     assert response.status_code == 204
     assert not Dandiset.objects.all()
+
+
+# Must use transaction=True so that the on_commit hook that removes the manifests runs
+@pytest.mark.django_db(transaction=True)
+def test_dandiset_rest_delete_removes_manifests(api_client):
+    user = UserFactory.create()
+    api_client.force_authenticate(user=user)
+    draft_version = DraftVersionFactory.create(dandiset__owners=[user])
+
+    write_manifest_files(draft_version.id)
+    manifest_paths = all_manifest_filepaths(draft_version)
+    assert all(default_storage.exists(path) for path in manifest_paths)
+
+    response = api_client.delete(f'/api/dandisets/{draft_version.dandiset.identifier}/')
+    assert response.status_code == 204
+
+    assert not any(default_storage.exists(path) for path in manifest_paths)
 
 
 @pytest.mark.django_db
