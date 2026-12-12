@@ -58,7 +58,7 @@ development = [
   "werkzeug==3.1.8",
 ]
 cli = [
-  "dandi[extras]==0.74.3",
+  "dandi[extras]==0.85.0",
 ]
 
 [dependency-groups]

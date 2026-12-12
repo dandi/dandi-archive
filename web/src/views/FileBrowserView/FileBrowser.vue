@@ -69,7 +69,7 @@
                 :to="{ name: 'fileBrowser', query: { location: rootDirectory } }"
                 exact
                 style="text-decoration: none;"
-                class="mx-2"
+                class="mx-2 text-primary"
               >
                 {{ identifier }}
               </router-link>
@@ -82,7 +82,7 @@
                     :to="{ name: 'fileBrowser', query: { location: locationSlice(i) } }"
                     exact
                     style="text-decoration: none;"
-                    class="mx-2"
+                    class="mx-2 text-primary"
                   >
                     {{ part }}
                   </router-link>
@@ -148,7 +148,12 @@
                     </template>
                   </v-icon>
                 </template>
-                <v-list-item-title :title="item.name">
+                <!-- Wrap long names: many filenames will share a prefix due to how `dandi organize` works. -->
+                <v-list-item-title
+                  :title="item.name"
+                  class="text-wrap text-break"
+                  style="hyphens: none;"
+                >
                   {{ item.name }}
                 </v-list-item-title>
 

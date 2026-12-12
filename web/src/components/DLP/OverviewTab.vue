@@ -9,7 +9,7 @@
       <template #title>
         <span>Contributors</span>
       </template>
-      <v-list class="mx-5 mt-1 mb-4 pa-0">
+      <v-list class="d-flex flex-wrap ga-2 mx-5 mt-1 mb-4 pa-0">
         <v-chip
           v-for="(contributor, i) in contributors"
           :key="i"
@@ -48,11 +48,8 @@
         <div
           class="text-caption text-grey-darken-1"
         >
-          <span
-            v-if="slotProps.item.awardNumber"
-            class="pl-2"
-          >
-            <strong>- Award Number: </strong>{{ slotProps.item.awardNumber }}
+          <span v-if="slotProps.item.awardNumber">
+            <strong>Award Number: </strong>{{ slotProps.item.awardNumber }}
           </span>
         </div>
       </template>
@@ -200,12 +197,10 @@
                   class="align-center py-0"
                   style="min-height: 2em;"
                 >
-                  <v-col
-                    cols="10"
-                  >
+                  <v-col style="min-width: 0;">
                     <span>{{ item.name || item.identifier || item.id || item }}</span>
                   </v-col>
-                  <v-col>
+                  <v-col cols="auto">
                     <v-btn
                       v-if="isURL(item.identifier)"
                       icon
@@ -324,16 +319,23 @@ const associatedProjects: ComputedRef<AssociatedProjects|undefined> = computed(
   () => props.meta.wasGeneratedBy,
 );
 
+// Label for an assetsSummary field: its title in the schema (e.g. "Number of Subjects"),
+// or, if the schema has none, the field name split at capitals ("dataStandard" -> "Data Standard").
+function assetSummaryLabel(key: string): string {
+  const title = props.schema.$defs?.AssetsSummary?.properties?.[key]?.title;
+  if (typeof title === 'string' && title) {
+    return title;
+  }
+  const spaced = key.replace(/[A-Z]/g, (letter) => ` ${letter.toUpperCase()}`);
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 const assetSummary = computed<Record<string, any>>(
   () => Object.fromEntries(Object.entries(props.meta.assetsSummary).filter(
     // filter out assetSummary fields we don't want to display
     ([key, value]) => !!value && !ASSET_SUMMARY_BLACKLIST.has(key),
   ).map(
-    // convert from camelCase to space-delimited string (i.e. "dataStandard" to "data Standard")
-    ([key, value]) => [key.replace(/[A-Z]/g, (letter) => ` ${letter.toUpperCase()}`), value],
-  ).map(
-    // capitalize the first letter in the string
-    ([key, value]: any) => [key.charAt(0).toUpperCase() + key.slice(1), value],
+    ([key, value]) => [assetSummaryLabel(key), value],
   )
   // convert primitive types to single-element arrays so they can be more easily rendered
     .map(([key, value]: any) => (typeof value === 'object' ? [key, value] : [key, [value]]))),
