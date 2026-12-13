@@ -97,7 +97,7 @@
       <template #itemTitle="slotProps">
         <span v-if="resourceTitle(slotProps.item)">
           <a
-            v-if="slotProps.item.url"
+            v-if="isURL(slotProps.item.url)"
             class="related-resource-link text-break"
             :href="slotProps.item.url"
             target="_blank"
