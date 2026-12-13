@@ -4,13 +4,12 @@
     class="pb-8"
   >
     <v-list-item
-      v-for="(item, index) in dandisets"
+      v-for="item in dandisets"
       :key="item.dandiset.identifier"
       class="py-3"
       :to="{
         name: 'dandisetLanding',
         params: { identifier: item.dandiset.identifier },
-        query: { ...$route.query, pos: getPos(index) },
       }"
       exact
     >
@@ -79,15 +78,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, type PropType } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, type PropType } from 'vue';
 import moment from 'moment';
 import { filesize } from 'filesize';
 import StarButton from '@/components/StarButton.vue';
-import { dandiRest } from '@/rest';
+import { useInstanceStore } from '@/stores/instance';
 
 import type { Version } from '@/types';
-import { DANDISETS_PER_PAGE } from '@/utils/constants';
 
 defineProps({
   dandisets: {
@@ -96,18 +93,10 @@ defineProps({
   },
 });
 
-const route = useRoute();
-const archiveName = ref<string>('');
+const instanceStore = useInstanceStore();
+instanceStore.load();
+const archiveName = computed(() => instanceStore.instanceName ?? '');
 
-onMounted(async () => {
-  const info = await dandiRest.info();
-  archiveName.value = info.instance_config.instance_name;
-});
-
-// current position in search result set = items on prev pages + position on current page
-function getPos(index: number) {
-  return (Number(route.query.page || 1) - 1) * DANDISETS_PER_PAGE + (index + 1);
-}
 function formatDate(date: string) {
   return moment(date).format('LL');
 }
@@ -123,6 +112,12 @@ function formatDate(date: string) {
 
 .v-list-item {
   border-bottom: 1px solid #eee;
+}
+
+/* The three-line list cuts the stats line off after three lines; on narrow screens it needs more. */
+.v-list-item-subtitle {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
 }
 
 .v-list--three-line .v-list-item .v-list-item__content,

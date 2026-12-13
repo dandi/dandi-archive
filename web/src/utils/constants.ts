@@ -3,7 +3,7 @@ const dandiAboutUrl = 'https://about.dandiarchive.org/';
 const dandiBlogUrl = 'https://about.dandiarchive.org/blog/';
 const dandiDocumentationUrl = 'https://docs.dandiarchive.org';
 const dandiHelpUrl = 'https://docs.dandiarchive.org/support/';
-const dandihubUrl = 'https://hub.dandiarchive.org/';
+const dandiStatsUrl = 'https://stats.dandiarchive.org/';
 const sandboxDocsUrl = `${dandiDocumentationUrl}/getting-started/creating-account/`;
 
 const draftVersion = 'draft';
@@ -59,10 +59,10 @@ export {
   dandiAboutUrl,
   dandiBlogUrl,
   dandiDocumentationUrl,
-  dandihubUrl,
   sandboxDocsUrl,
   draftVersion,
   dandiHelpUrl,
+  dandiStatsUrl,
   VALIDATION_ICONS,
   sortingOptions,
   DANDISETS_PER_PAGE,

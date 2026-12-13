@@ -40,6 +40,12 @@
         </v-card>
       </v-dialog>
 
+      <TableViewer
+        :items="items"
+        :identifier="identifier"
+        :version="version"
+      />
+
       <v-row>
         <v-col :cols="12">
           <v-card>
@@ -63,7 +69,7 @@
                 :to="{ name: 'fileBrowser', query: { location: rootDirectory } }"
                 exact
                 style="text-decoration: none;"
-                class="mx-2"
+                class="mx-2 text-primary"
               >
                 {{ identifier }}
               </router-link>
@@ -76,7 +82,7 @@
                     :to="{ name: 'fileBrowser', query: { location: locationSlice(i) } }"
                     exact
                     style="text-decoration: none;"
-                    class="mx-2"
+                    class="mx-2 text-primary"
                   >
                     {{ part }}
                   </router-link>
@@ -101,7 +107,8 @@
               <!-- Extra item to navigate up the tree -->
               <v-list-item
                 v-if="location !== rootDirectory"
-                @click="navigateToParent"
+                :to="locationRoute(parentLocation)"
+                :active="false"
               >
                 <template #prepend>
                   <v-icon
@@ -114,11 +121,19 @@
                 <v-list-item-title>..</v-list-item-title>
               </v-list-item>
 
+              <!--
+                Render each row as a real link so that
+                the browser treats it as one: right click offers "Open link in new tab", and
+                ctrl/cmd/middle click work as they do anywhere else. Buttons in the append
+                slot stop the click and prevent its default so the row link isn't followed.
+              -->
               <v-list-item
                 v-for="item in items"
                 :key="item.path"
                 color="primary"
-                @click="openItem(item)"
+                :href="item.asset && !tableViewerRoute(item, route, { identifier, version }) ? inlineURI(item.asset.asset_id) : undefined"
+                :to="tableViewerRoute(item, route, { identifier, version }) || (item.asset ? undefined : locationRoute(item.path))"
+                :active="false"
               >
                 <template #prepend>
                   <v-icon
@@ -133,7 +148,12 @@
                     </template>
                   </v-icon>
                 </template>
-                <v-list-item-title :title="item.name">
+                <!-- Wrap long names: many filenames will share a prefix due to how `dandi organize` works. -->
+                <v-list-item-title
+                  :title="item.name"
+                  class="text-wrap text-break"
+                  style="hyphens: none;"
+                >
                   {{ item.name }}
                 </v-list-item-title>
 
@@ -143,7 +163,7 @@
                       v-if="showDelete(item)"
                       icon
                       variant="text"
-                      @click.stop="setItemToDelete(item)"
+                      @click.stop.prevent="setItemToDelete(item)"
                     >
                       <v-icon color="error">
                         mdi-delete
@@ -157,8 +177,10 @@
                         <v-btn
                           icon
                           variant="text"
-                          :href="inlineURI(item.asset.asset_id)"
+                          :href="tableViewerRoute(item, route, { identifier, version }) ? undefined : inlineURI(item.asset.asset_id)"
+                          :to="tableViewerRoute(item, route, { identifier, version })"
                           v-bind="openInBtnProps"
+                          @click.stop
                         >
                           <v-icon color="primary">
                             mdi-open-in-app
@@ -177,6 +199,7 @@
                           variant="text"
                           :href="downloadURI(item.asset.asset_id)"
                           v-bind="downloadProps"
+                          @click.stop
                         >
                           <v-icon color="primary">
                             mdi-download
@@ -217,8 +240,8 @@
                           color="primary"
                           size="x-small"
                           :disabled="!item.services || !item.services.length"
-
                           v-bind="openWithProps"
+                          @click.stop.prevent
                         >
                           Open With <v-icon size="small">
                             mdi-menu-down
@@ -290,6 +313,8 @@ import type { AssetPath } from '@/types';
 import { getExternalServices } from '@/utils/externalServices';
 import FileBrowserPagination from '@/components/FileBrowser/FileBrowserPagination.vue';
 import FileUploadInstructions from '@/components/FileBrowser/FileUploadInstructions.vue';
+import TableViewer from '@/components/FileBrowser/TableViewer.vue';
+import { tableViewerRoute } from '@/components/FileBrowser/tableViewer';
 
 const rootDirectory = '';
 const FILES_PER_PAGE = 15;
@@ -363,6 +388,7 @@ const isOwner = computed(() => !!(
   user.value && owners.value?.includes(user.value?.username)
 ));
 const itemsNotFound = computed(() => items.value && !items.value.length);
+const parentLocation = computed(() => location.value.split('/').slice(0, -1).join('/'));
 
 
 
@@ -370,20 +396,15 @@ function locationSlice(index: number) {
   return `${splitLocation.value.slice(0, index + 1).join('/')}/`;
 }
 
-function openItem(item: AssetPath) {
-  const { asset, path } = item;
-
-  if (asset) {
-    // If the item is an asset, open it in the browser.
-    window.open(inlineURI(asset.asset_id), "_self");
-  } else {
-    // If it's a directory, move into it.
-    location.value = path;
-  }
-}
-
-function navigateToParent() {
-  location.value = location.value.split('/').slice(0, -1).join('/');
+// The route for a directory, so that directory rows can be rendered as links.
+// Params are explicit because Vuetify re-resolves `:to` on every route change, including
+// after Back to a versionless landing URL, when the current route has no `version`.
+function locationRoute(newLocation: string): RouteLocationRaw {
+  return {
+    name: 'fileBrowser',
+    params: { identifier: props.identifier, version: props.version },
+    query: { location: newLocation, page: '1' },
+  } as RouteLocationRaw;
 }
 
 function downloadURI(asset_id: string) {

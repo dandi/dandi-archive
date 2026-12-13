@@ -9,9 +9,9 @@
     >
       <v-row>
         <v-col
-          class="d-flex align-start justify-space-between py-0"
+          :class="['d-flex align-start justify-space-between py-0', { 'flex-wrap': wrapHeaderOnXs }]"
         >
-          <div class="title-container d-flex align-center">
+          <div :class="['title-container d-flex align-center', { 'w-100': wrapHeaderOnXs }]">
             <h1 :class="`font-weight-light ${isXsDisplay ? 'text-h6' : ''}`">
               <ShareDialog />
               {{ meta.name }}
@@ -21,12 +21,13 @@
             :identifier="currentDandiset.dandiset.identifier"
             :initial-star-count="currentDandiset.dandiset.star_count"
             :initial-is-starred="currentDandiset.dandiset.is_starred"
-            class="ml-2"
+            class="ml-2 flex-shrink-0"
           />
           <v-chip
             v-if="currentDandiset.version != 'draft'"
             variant="outlined"
-            class="mx-2 pl-1"
+            :size="isXsDisplay ? 'small' : undefined"
+            :class="['pl-2 flex-shrink-0', isXsDisplay ? 'ml-0 mr-2 mt-2' : 'mx-2']"
           >
             <v-tooltip location="top">
               <template #activator="{ props }">
@@ -34,18 +35,21 @@
                   v-if="currentDandiset !== null"
                   icon
                   size="small"
-
+                  density="compact"
+                  variant="text"
+                  class="mr-1"
                   v-bind="props"
                   @click="copy('DOI')"
                 >
                   <v-icon
                     size="small"
+                    :color="copied === 'DOI' ? 'success' : undefined"
                   >
-                    mdi-content-copy
+                    {{ copied === 'DOI' ? 'mdi-check' : 'mdi-content-copy' }}
                   </v-icon>
                 </v-btn>
               </template>
-              <span>Copy DOI URL to clipboard</span>
+              <span>{{ copied === 'DOI' ? 'Copied!' : 'Copy DOI URL to clipboard' }}</span>
             </v-tooltip>
             <span>
               DOI:
@@ -79,12 +83,13 @@
                 >
                   <v-icon
                     size="small"
+                    :color="copied === 'dandiID' ? 'success' : undefined"
                   >
-                    mdi-content-copy
+                    {{ copied === 'dandiID' ? 'mdi-check' : 'mdi-content-copy' }}
                   </v-icon>
                 </v-btn>
               </template>
-              <span>Copy ID to clipboard</span>
+              <span>{{ copied === 'dandiID' ? 'Copied!' : 'Copy ID to clipboard' }}</span>
             </v-tooltip>
             <span>
               ID: <span class="font-weight-bold">{{ currentDandiset.dandiset.identifier }}</span>
@@ -166,6 +171,9 @@
               :key="i"
             >
               <strong>{{ item.status }}</strong>
+              <span v-if="item.embargoedUntil">
+                (embargoed until <strong>{{ formatDate(item.embargoedUntil) }}</strong>)
+              </span>
               <span v-text="accessInformation && i === accessInformation.length - 1 ? '' : ', '" />
             </span>
           </span>
@@ -250,7 +258,10 @@
     </v-tabs>
 
     <!-- Dynamically render component based on current tab -->
-    <v-row class="justify-center">
+    <v-row
+      class="justify-center"
+      no-gutters
+    >
       <v-col cols="12">
         <component
           :is="tabs[currentTab].component"
@@ -267,6 +278,7 @@
 import {
   computed,
   ref,
+  watch,
   watchEffect,
   type ComputedRef,
 } from 'vue';
@@ -279,9 +291,12 @@ import { useDisplay } from 'vuetify';
 
 import { useDandisetStore } from '@/stores/dandiset';
 import { getDoiMetadata } from '@/utils/doi';
+import { getExampleNotebooks } from '@/utils/notebooks';
+import type { DandisetNotebooks } from '@/utils/notebooks';
 import type { AccessInformation, DandisetStats, SubjectMatterOfTheDataset } from '@/types';
 
 import HowToCiteTab from '@/components/DLP/HowToCiteTab.vue';
+import NotebooksTab from '@/components/DLP/NotebooksTab.vue';
 import OverviewTab from '@/components/DLP/OverviewTab.vue';
 import ShareDialog from './ShareDialog.vue';
 import StarButton from '@/components/StarButton.vue';
@@ -289,7 +304,7 @@ import StarButton from '@/components/StarButton.vue';
 // max description length before it's truncated and "see more" button is shown
 const MAX_DESCRIPTION_LENGTH = 400;
 
-const tabs = [
+const baseTabs = [
   {
     name: 'Overview',
     component: OverviewTab,
@@ -314,6 +329,7 @@ const display = useDisplay();
 
 const currentDandiset = computed(() => store.dandiset);
 const isXsDisplay = computed(() => display.xs.value);
+const wrapHeaderOnXs = computed(() => isXsDisplay.value && currentDandiset.value?.version !== 'draft');
 
 const transformFilesize = (size: number) => filesize(size, { round: 1, base: 10, standard: 'si' });
 
@@ -360,15 +376,48 @@ const subjectMatter: ComputedRef<SubjectMatterOfTheDataset|undefined> = computed
 
 const currentTab = ref(0);
 
+const exampleNotebooks = ref<DandisetNotebooks | null>(null);
+
+const tabs = computed(() => {
+  if (!exampleNotebooks.value) {
+    return baseTabs;
+  }
+  return [
+    ...baseTabs,
+    { name: 'Notebooks', component: NotebooksTab, icon: 'mdi-notebook-outline' },
+  ];
+});
+
+watch(
+  () => currentDandiset.value?.dandiset.identifier,
+  async (identifier) => {
+    currentTab.value = 0;
+    const result = identifier ? await getExampleNotebooks(identifier) : null;
+    if (currentDandiset.value?.dandiset.identifier === identifier) {
+      exampleNotebooks.value = result;
+    }
+  },
+  { immediate: true },
+);
+
 function formatDate(date: string): string {
   return moment(date).format('LL');
 }
-function copy(value:string) {
+
+// The copy button ('DOI' or 'dandiID') that was just clicked. While set, that
+// button shows a checkmark and a "Copied!" tooltip. It resets after 2 seconds.
+const copied = ref<string | null>(null);
+let copiedTimeout: ReturnType<typeof setTimeout> | undefined;
+
+async function copy(value:string) {
   if (!meta.value) {
     throw new Error('metadata is undefined!');
   }
   const version = meta.value?.version === 'draft' ? meta.value?.identifier as string : meta.value?.id as string;
-  navigator.clipboard.writeText(value === 'dandiID' ? version : `https://doi.org/${meta.value?.doi}`);
+  await navigator.clipboard.writeText(value === 'dandiID' ? version : `https://doi.org/${meta.value?.doi}`);
+  copied.value = value;
+  clearTimeout(copiedTimeout);
+  copiedTimeout = setTimeout(() => { copied.value = null; }, 2000);
 }
 
 watchEffect(async () => {

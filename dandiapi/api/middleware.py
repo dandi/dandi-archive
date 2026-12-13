@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 
+from django.conf import settings
+from django.http import HttpResponseForbidden
 from django.utils.deprecation import MiddlewareMixin
 from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -33,6 +35,19 @@ class LoggingSessionAuthentication(LoggingAuthenticationMixin, SessionAuthentica
 
 class LoggingTokenAuthentication(LoggingAuthenticationMixin, TokenAuthentication):
     """Token authentication that sets username for logging."""
+
+
+class BlockedUserAgentMiddleware:
+    """Reject requests from blocked user agents, before doing any other work."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        user_agent = request.headers.get('User-Agent', '').lower()
+        if any(blocked.lower() in user_agent for blocked in settings.DANDI_BLOCKED_USER_AGENTS):
+            return HttpResponseForbidden('Forbidden', content_type='text/plain')
+        return self.get_response(request)
 
 
 class GunicornUsernameMiddleware(MiddlewareMixin):
