@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 from dandischema.consts import DANDI_SCHEMA_VERSION
-from dandischema.models import AccessType
+from dandischema.models import AccessType, BareAsset
 from django.conf import settings
 from django.db.utils import IntegrityError
 from django.urls import reverse
@@ -15,8 +15,9 @@ from dandiapi.api.asset_paths import add_asset_paths, extract_paths
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.models.asset_paths import AssetPath
 from dandiapi.api.models.dandiset import Dandiset
-from dandiapi.api.services.asset import add_asset_to_version
+from dandiapi.api.services.asset import add_asset_to_version, change_asset
 from dandiapi.api.services.asset.exceptions import AssetPathConflictError
+from dandiapi.api.services.metadata import validate_asset_metadata
 from dandiapi.api.services.publish import publish_asset
 from dandiapi.api.tasks.scheduled import validate_pending_asset_metadata
 from dandiapi.api.tests.factories import (
@@ -1908,3 +1909,97 @@ def test_asset_rest_glob(api_client, asset_factory, version, glob_pattern, expec
 
     # Sort both lists before comparing since ordering is not considered
     assert sorted(expected_paths) == sorted([asset['path'] for asset in resp.json()['results']])
+
+
+@pytest.fixture
+def asset_upload(asset_blob):
+    user = UserFactory.create()
+    version = DraftVersionFactory.create(dandiset__owners=[user])
+    metadata = {
+        'path': 'recording.nwb',
+        'schemaVersion': DANDI_SCHEMA_VERSION,
+        'encodingFormat': 'application/x-nwb',
+        'schemaKey': 'Asset',
+    }
+    return user, version, asset_blob, metadata
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('key', ['BareAsset', 'Asset', 'Dandiset'])
+def test_asset_upload_schema_key(asset_upload, key):
+    user, version, blob, metadata = asset_upload
+    metadata['schemaKey'] = key
+    asset = add_asset_to_version(user=user, version=version, asset_blob=blob, metadata=metadata)
+    assert metadata['schemaKey'] == key
+    assert asset.metadata['schemaKey'] == ('Dandiset' if key == 'Dandiset' else 'Asset')
+    validate_asset_metadata(asset=asset)
+    asset.refresh_from_db()
+    assert asset.status == (Asset.Status.INVALID if key == 'Dandiset' else Asset.Status.VALID)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('changed', [False, True])
+def test_bare_asset_update(asset_upload, changed):
+    user, version, blob, metadata = asset_upload
+    asset = add_asset_to_version(user=user, version=version, asset_blob=blob, metadata=metadata)
+    metadata['schemaKey'] = 'BareAsset'
+    if changed:
+        metadata['description'] = 'Updated recording'
+    result, replaced = change_asset(
+        user=user, version=version, asset=asset, new_asset_blob=blob, new_metadata=metadata
+    )
+    assert replaced is changed
+    assert (result.asset_id != asset.asset_id) is changed
+    assert result.metadata['schemaKey'] == 'Asset'
+    if changed:
+        assert result.metadata['description'] == 'Updated recording'
+
+
+@pytest.mark.django_db
+def test_extract_bare_asset_metadata(asset_upload, mocker):
+    pytest.importorskip('dandi')
+    from dandiapi.api.management.commands import extract_metadata
+
+    user, version, blob, metadata = asset_upload
+    asset = add_asset_to_version(user=user, version=version, asset_blob=blob, metadata=metadata)
+    extracted = BareAsset.model_construct(
+        path=asset.path, encodingFormat='application/x-nwb', description='Extracted'
+    )
+    mocker.patch.object(extract_metadata, 'nwb2asset', return_value=extracted)
+    extract_metadata.extract_asset_metadata(asset, version)
+    updated = version.assets.get()
+    assert updated.metadata['description'] == 'Extracted'
+    assert updated.metadata['schemaKey'] == 'Asset'
+    validate_asset_metadata(asset=updated)
+    updated.refresh_from_db()
+    assert updated.status == Asset.Status.VALID
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('schema_key', ['Asset', 'BareAsset'])
+@pytest.mark.parametrize('start_with_zarr', [False, True])
+def test_replace_asset_backing_type(api_client, asset_upload, schema_key, start_with_zarr):
+    user, version, blob, metadata = asset_upload
+    metadata.update(path='data.zarr', encodingFormat='application/octet-stream')
+    zarr = ZarrArchiveFactory.create(dandiset=version.dandiset)
+    original = add_asset_to_version(
+        user=user,
+        version=version,
+        asset_blob=None if start_with_zarr else blob,
+        zarr_archive=zarr if start_with_zarr else None,
+        metadata=metadata,
+    )
+    api_client.force_authenticate(user=user)
+    backing = {'blob_id': str(blob.blob_id)} if start_with_zarr else {'zarr_id': str(zarr.zarr_id)}
+    response = api_client.put(
+        f'/api/dandisets/{version.dandiset.identifier}/versions/draft/assets/{original.asset_id}/',
+        {**backing, 'metadata': {**metadata, 'schemaKey': schema_key}},
+        format='json',
+    )
+    assert response.status_code == 200
+    replacement = version.assets.get()
+    assert replacement.asset_id != original.asset_id
+    assert response.json()['asset_id'] == str(replacement.asset_id)
+    assert replacement.blob == (blob if start_with_zarr else None)
+    assert replacement.zarr == (None if start_with_zarr else zarr)
+    assert replacement.metadata['schemaKey'] == 'Asset'
