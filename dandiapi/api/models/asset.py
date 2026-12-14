@@ -216,16 +216,9 @@ class Asset(PublishableMetadataMixin, TimeStampedModel):
         metadata: dict,
         path: str,
     ) -> bool:
-        from dandiapi.zarr.models import ZarrArchive
-
-        if isinstance(asset_blob, AssetBlob) and self.blob is not None and self.blob != asset_blob:
+        if self.blob_id != (asset_blob.pk if asset_blob is not None else None):
             return True
-
-        if (
-            isinstance(zarr_archive, ZarrArchive)
-            and self.zarr is not None
-            and self.zarr != zarr_archive
-        ):
+        if self.zarr_id != (zarr_archive.pk if zarr_archive is not None else None):
             return True
 
         if self.path != path:

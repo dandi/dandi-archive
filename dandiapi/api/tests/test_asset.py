@@ -1973,3 +1973,33 @@ def test_extract_bare_asset_metadata(asset_upload, mocker):
     validate_asset_metadata(asset=updated)
     updated.refresh_from_db()
     assert updated.status == Asset.Status.VALID
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('schema_key', ['Asset', 'BareAsset'])
+@pytest.mark.parametrize('start_with_zarr', [False, True])
+def test_replace_asset_backing_type(api_client, asset_upload, schema_key, start_with_zarr):
+    user, version, blob, metadata = asset_upload
+    metadata.update(path='data.zarr', encodingFormat='application/octet-stream')
+    zarr = ZarrArchiveFactory.create(dandiset=version.dandiset)
+    original = add_asset_to_version(
+        user=user,
+        version=version,
+        asset_blob=None if start_with_zarr else blob,
+        zarr_archive=zarr if start_with_zarr else None,
+        metadata=metadata,
+    )
+    api_client.force_authenticate(user=user)
+    backing = {'blob_id': str(blob.blob_id)} if start_with_zarr else {'zarr_id': str(zarr.zarr_id)}
+    response = api_client.put(
+        f'/api/dandisets/{version.dandiset.identifier}/versions/draft/assets/{original.asset_id}/',
+        {**backing, 'metadata': {**metadata, 'schemaKey': schema_key}},
+        format='json',
+    )
+    assert response.status_code == 200
+    replacement = version.assets.get()
+    assert replacement.asset_id != original.asset_id
+    assert response.json()['asset_id'] == str(replacement.asset_id)
+    assert replacement.blob == (blob if start_with_zarr else None)
+    assert replacement.zarr == (None if start_with_zarr else zarr)
+    assert replacement.metadata['schemaKey'] == 'Asset'
