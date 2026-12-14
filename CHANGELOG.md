@@ -1,3 +1,15 @@
+# v1.3.3 (Mon Dec 14 2026)
+
+#### 🐛 Bug Fix
+
+- Store asset count and size totals on versions directly [#3076](https://github.com/dandi/dandi-archive/pull/3076) ([@jjnesbitt](https://github.com/jjnesbitt))
+
+#### Authors: 1
+
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+
+---
+
 # v1.3.2 (Mon Dec 14 2026)
 
 #### 🐛 Bug Fix
