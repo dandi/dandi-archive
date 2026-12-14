@@ -33,6 +33,16 @@ if TYPE_CHECKING:
     from dandiapi.zarr.models import ZarrArchive
 
 
+def _prepare_asset_metadata(metadata: dict) -> dict:
+    """Use the same metadata for change detection and storage."""
+    metadata = Asset.strip_metadata(metadata)
+    # Clients using dandischema directly may send a BareAsset before the archive
+    # supplies the computed Asset fields.
+    if metadata.get('schemaKey') == 'BareAsset':
+        metadata['schemaKey'] = 'Asset'
+    return metadata
+
+
 def _create_asset(
     *,
     path: str,
@@ -40,7 +50,7 @@ def _create_asset(
     zarr_archive: ZarrArchive | None = None,
     metadata: dict,
 ):
-    metadata = Asset.strip_metadata(metadata)
+    metadata = _prepare_asset_metadata(metadata)
 
     asset = Asset(
         path=path,
@@ -133,7 +143,7 @@ def change_asset(  # noqa: PLR0913
         raise DraftDandisetNotModifiableError
 
     path = new_metadata['path']
-    new_metadata_stripped = Asset.strip_metadata(new_metadata)
+    new_metadata_stripped = _prepare_asset_metadata(new_metadata)
 
     if not asset.is_different_from(
         asset_blob=new_asset_blob,
