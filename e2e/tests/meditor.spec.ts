@@ -1,80 +1,57 @@
 import { test, expect, type Page } from "@playwright/test";
 import { clientUrl, gotoAndLogin } from "../utils.ts";
 
-const noLicenseSelector = async (page: Page) => {
-  await page.getByRole("tab", { name: "General Badge" }).click();
-  await expect(page.getByText("required information")).toBeVisible();
-};
-const noContributorSelector = async (page: Page) => {
-  await expect(
-    page.getByRole("tab", { name: "Dandiset contributors" }),
-  ).toBeVisible();
-};
-const invalidLicenseSelector = async (page: Page) => {
-  await page.getByRole("tab", { name: "General Badge" }).click();
-  await expect(page.getByText('must be equal to one of the')).toBeVisible();
-};
-const titleTooLongSelector = async (page: Page) => {
-  await page.getByRole("tab", { name: "General Badge" }).click();
-  await expect(
-    page.getByText("must NOT be longer than 150 characters"),
-  ).toBeVisible();
+const licenseField = (page: Page) => page.locator(".v-select").filter({
+  has: page.getByText("License", { exact: true }),
+});
+
+const expectMissingLicense = async (page: Page) => {
+  await expect(licenseField(page).getByText("required information")).toBeVisible();
 };
 
-const dandisetsToTest = [
-  "000003",
-  "000018",
-  "000024",
-  "000071",
-  "000106",
-  "000107",
-  "000362",
-];
+const contributorErrorBadge = (page: Page) =>
+  page.getByRole("tab", { name: /^Dandiset contributors/ }).locator(".v-badge__badge");
 
-const invalidDandisets = {
-  "000018": [noLicenseSelector],
-  "000024": [noContributorSelector, noLicenseSelector],
-  "000071": [noContributorSelector],
-  "000106": [invalidLicenseSelector],
-  "000107": [invalidLicenseSelector, noContributorSelector],
-  "000362": [titleTooLongSelector],
+const expectMissingContributors = async (page: Page) => {
+  await expect(contributorErrorBadge(page)).toBeVisible();
 };
 
-test.describe("Test meditor validation errors", async () => {
-  test.beforeEach(async ({ page }) => {
-    await gotoAndLogin(page);
-    await page.waitForTimeout(1000);
-  });
+const expectInvalidLicense = async (page: Page) => {
+  await expect(licenseField(page).getByText("must be equal to one of the")).toBeVisible();
+};
 
-  for (const dandisetId of dandisetsToTest) {
-    test(`Test dandiset ${dandisetId}`, async ({ page }) => {
-      test.slow();
+const expectTitleTooLong = async (page: Page) => {
+  const titleField = page.locator(".v-input").filter({ has: page.getByLabel("Dandiset title") });
+  await expect(titleField.getByText("must NOT be longer than 150 characters")).toBeVisible();
+};
+
+const validationCases: Record<string, ((page: Page) => Promise<void>)[]> = {
+  "000003": [],
+  "000018": [expectMissingLicense],
+  "000024": [expectMissingContributors, expectMissingLicense],
+  "000071": [expectMissingContributors],
+  "000106": [expectInvalidLicense],
+  "000107": [expectInvalidLicense, expectMissingContributors],
+  "000362": [expectTitleTooLong],
+};
+
+test.describe("Meditor validation", () => {
+  test.beforeEach(async ({ page }) => gotoAndLogin(page));
+
+  for (const [dandisetId, checkErrors] of Object.entries(validationCases)) {
+    test(`validates draft ${dandisetId} when opened`, async ({ page }) => {
       await page.goto(`${clientUrl}/#/dandiset/${dandisetId}/draft/`);
       await page.getByText("Metadata", { exact: true }).click();
+      const validationIcon = page.getByRole("dialog").locator(".v-card-actions > i");
 
-      await page.getByLabel("Dandiset title").click();
-      await page.keyboard.press("End");
-      await page.keyboard.press("Space");
-      await page.keyboard.press("Tab");
-      await page.getByLabel("Dandiset title").click();
-      await page.keyboard.press("End");
-      await page.keyboard.press("Backspace");
-      await page.keyboard.press("Tab");
-      await page.locator(".v-card-actions > button").first().click();
-      await page.waitForTimeout(3000);
-      await page.waitForLoadState("networkidle");
-
-      const validIcon = await page.locator(".v-card-actions > i");
-      const iconClass = await validIcon.getAttribute("class");
-
-      if (Object.keys(invalidDandisets).includes(dandisetId)) {
-        expect(iconClass).toContain("mdi-alert-circle");
-        const tests = invalidDandisets[dandisetId];
-        for (const test of tests) {
-          await test(page);
+      if (checkErrors.length > 0) {
+        for (const checkError of checkErrors) {
+          await checkError(page);
         }
+        await expect(validationIcon).toHaveClass(/mdi-alert-circle/);
       } else {
-        expect(iconClass).toContain("mdi-checkbox-marked-circle");
+        await expect(validationIcon).toHaveClass(/mdi-checkbox-marked-circle/);
+        await expect(contributorErrorBadge(page)).toBeHidden();
       }
     });
   }
