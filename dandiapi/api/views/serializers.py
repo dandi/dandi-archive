@@ -235,10 +235,6 @@ class DandisetVersionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created']
 
-    # Override the model methods with fields populated from a query
-    asset_count = serializers.IntegerField(source='num_assets')
-    size = serializers.IntegerField(source='total_size')
-
 
 class DandisetListSerializer(DandisetSerializer):
     """The dandiset serializer to be used in the listing endpoint."""

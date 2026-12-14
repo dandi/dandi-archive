@@ -1059,7 +1059,7 @@ def test_dandiset_rest_delete_with_zarrs(
     asset = draft_asset_factory(blob=None, zarr=zarr)
 
     # Add paths
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     # Delete
     response = api_client.delete(f'/api/dandisets/{draft_version.dandiset.identifier}/')
@@ -1600,7 +1600,7 @@ def test_dandiset_list_order_size(api_client, asset_factory):
     # Create root asset path for each dandiset in varying size
     for i, ds in enumerate(dandisets):
         asset = asset_factory(blob__size=100 * i)
-        add_asset_paths(asset=asset, version=ds.draft_version)
+        add_asset_paths(assets=asset, version=ds.draft_version)
 
     # List dandisets by size
     response = api_client.get('/api/dandisets/', {'ordering': 'size'})
