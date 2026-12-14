@@ -88,7 +88,9 @@ flowchart TD
 
 Today the archive only validates simple asset-level metadata: each Asset's metadata is compared against the `PublishedAsset` schema, and the draft Version's metadata against the `PublishedDandiset` schema (see [Current state](trusted-content-validation-details.md#current-state)).
 
-Neither the archive backend nor any external service runs the validators that check the *contents* of files nor the *layout* of datasets: NWB Inspector, PyNWB validation, BIDS validator, or even the ad-hoc DANDI layout enforced by CLI command `dandi validate`. As a result, Dandisets with invalid NWB files or BIDS/DANDI layouts can be published (e.g. [#2412](https://github.com/dandi/dandi-archive/issues/2412)).
+The archive backend does not run the validators that check the *contents* of files nor the *layout* of datasets: NWB Inspector, PyNWB validation, BIDS validator, or even the ad-hoc DANDI layout enforced by CLI command `dandi validate`. As a result, Dandisets with invalid NWB files or BIDS/DANDI layouts can be published (e.g. [#2412](https://github.com/dandi/dandi-archive/issues/2412)).
+
+The separate dandi-validations project already runs these validators outside the archive, and full reports are available for the majority of Dandisets on its [dashboard](https://dandi-validations.github.io/dandi-validations-dashboard). Those reports are not tied to the archive, so they cannot gate publication.
 
 This document proposes running `dandi validate` over every draft Dandiset in a dedicated validation worker, separate from the archive's own app. After a draft's asset manifests are written, the archive queues a job. The worker validates the whole Dandiset, streaming files instead of downloading them, writes the full record to the archive bucket, and reports a summary back. How the worker is built, deployed and given access is described in [Validation Worker](trusted-content-validation-worker.md).
 
