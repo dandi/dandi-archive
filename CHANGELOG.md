@@ -1,3 +1,18 @@
+# v1.3.2 (Mon Dec 14 2026)
+
+#### 🐛 Bug Fix
+
+- Set a database statement timeout for web requests [#3090](https://github.com/dandi/dandi-archive/pull/3090) ([@jjnesbitt](https://github.com/jjnesbitt))
+- Color the switches on the `Create Dandiset` page when they're on [#3091](https://github.com/dandi/dandi-archive/pull/3091) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+
+#### Authors: 3
+
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
 # v1.3.1 (Thu Dec 10 2026)
 
 :tada: This release contains work from new contributors! :tada:
