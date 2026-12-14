@@ -81,6 +81,8 @@ jobs:
       # accumulate connections under parallel Playwright load and exhaust
       # Postgres's max_connections ("sorry, too many clients already").
       DJANGO_CONN_MAX_AGE: "0"
+      # Django Debug Toolbar does not support concurrent browser requests.
+      DJANGO_INTERNAL_IPS: ""
       DJANGO_CELERY_BROKER_URL: amqp://localhost:5672/
       DJANGO_MINIO_STORAGE_URL: http://minioAccessKey:minioSecretKey@localhost:9000/django-storage-testing
       DJANGO_DANDI_WEB_APP_URL: http://localhost:8085
