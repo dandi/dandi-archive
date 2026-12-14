@@ -161,7 +161,7 @@ export function dandisetToCFF(metadata: DandisetMetadata, doi?: string, isDraft?
   }
 
   // Add release date
-  const releaseDate = isDraft ? draftModifiedDate : metadata.datePublished as string | undefined;
+  const releaseDate = isDraft ? draftModifiedDate : metadata.datePublished;
   if (releaseDate) {
     cff['date-released'] = releaseDate.split('T')[0];
   }
