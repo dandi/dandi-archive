@@ -1,5 +1,7 @@
 # Deployment procedures
 
+> Superseded by [deployment-2.md](./deployment-2.md).
+
 ## Current situation
 Currently, we have a single `master` git branch. A GitHub CI workflow is triggered whenever anything is merged into `master` and deploys the changes to staging. [`auto`](https://intuit.github.io/) creates git tags and releases, which trigger a GitHub CI workflow which deploys to production.
 
