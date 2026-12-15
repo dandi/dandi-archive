@@ -115,19 +115,35 @@ def _lock_dandiset_for_publishing(*, user: User, dandiset: Dandiset) -> None:  #
         if any(zarr.status != ZarrArchiveStatus.COMPLETE for zarr in draft_zarrs):
             raise DandisetZarrsNotCompleteError
 
+        # A draft validated before the last deployment may no longer be migratable. Refuse it
+        # here, as `_publish_dandiset` failing on it would leave the draft PUBLISHING.
+        try:
+            _migrate_metadata(draft_version.metadata)
+        except ValueError as e:
+            raise DandisetInvalidMetadataError(str(e)) from e
+
         draft_version.status = Version.Status.PUBLISHING
         draft_version.save()
 
 
-def _build_publishable_version_from_draft(draft_version: Version) -> Version:
-    # A draft may still be in the schema version it was last saved with; what gets validated and
-    # published is its metadata in the current one. `migrate` returns a copy.
+def _migrate_metadata(metadata: dict) -> dict:
+    """
+    Return a copy of a draft's metadata in the current schema version.
+
+    A draft may still be in the schema version it was last saved with.
+
+    :raises ValueError: if the metadata cannot be migrated
+    """
     try:
-        publishable_version_metadata = migrate(draft_version.metadata, skip_validation=True)
-    except (AttributeError, KeyError, TypeError) as e:
+        return migrate(metadata, skip_validation=True)
+    except TypeError as e:
         # `migrate` does not check the types of what it goes through. Report it the way it
-        # reports the metadata it refuses, which makes the draft invalid.
+        # reports the metadata it refuses.
         raise ValueError(f'Cannot migrate metadata to the current schema version: {e!r}') from e
+
+
+def _build_publishable_version_from_draft(draft_version: Version) -> Version:
+    publishable_version_metadata = _migrate_metadata(draft_version.metadata)
 
     now = datetime.datetime.now(datetime.UTC)
     # inject the publishedBy and datePublished fields
@@ -225,8 +241,9 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
         # Add asset paths with new version
         add_version_asset_paths(version=new_version)
 
-        # Copy the finalized assetsSummary to the draft version in case it wasn't up to date
-        # before starting the publish.
+        # Leave the draft as it was published: in the current schema version, and with the
+        # finalized assetsSummary, in case it wasn't up to date before starting the publish.
+        old_version.metadata = _migrate_metadata(old_version.metadata)
         old_version.metadata['assetsSummary'] = new_version.metadata['assetsSummary']
         # Set the version of the draft to PUBLISHED so that it cannot be published again without
         # being modified and revalidated
