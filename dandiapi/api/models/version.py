@@ -28,6 +28,7 @@ class VersionAssetValidationError(TypedDict):
 
 class Version(PublishableMetadataMixin, TimeStampedModel):
     VERSION_REGEX = r'(0\.\d{6}\.\d{4})|draft'
+    PUBLICATION_FIELDS = ('datePublished', 'publishedBy', 'doi', 'releaseNotes')
 
     class Status(models.TextChoices):
         PENDING = 'Pending'
@@ -253,6 +254,12 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
             'dateCreated': self.dandiset.created.isoformat(),
             'access': self._populate_access_metadata(),
         }
+
+        if self.version == 'draft':
+            # Only a published version is to have these; a draft with `datePublished` is
+            # taken for a published one by dandischema.
+            for field in self.PUBLICATION_FIELDS:
+                metadata.pop(field, None)
 
         if 'assetsSummary' not in metadata:
             metadata['assetsSummary'] = {
