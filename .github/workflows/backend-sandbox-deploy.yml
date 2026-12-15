@@ -1,9 +1,9 @@
-name: Deploy backend to staging
+name: Deploy backend to sandbox
 
 on:
   push:
     branches:
-      - master
+      - sandbox
     paths-ignore:
       - "web/**"
       - "CHANGELOG.md"
@@ -41,6 +41,7 @@ jobs:
           uv build --sdist
 
       - name: Create Heroku Build
+        # The sandbox Heroku app still carries its old "staging" name
         run: heroku builds:create -a dandi-api-staging --source-tar dist/*.tar.gz
         env:
           HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY  }}

@@ -3,8 +3,8 @@ publish = "dist"
 command = "git fetch --tags && npm run build"
 ignore = "false"
 
-# Staging
-[context.master.environment]
+# Sandbox
+[context.sandbox.environment]
 NODE_VERSION = "20"
 VITE_APP_OAUTH_API_ROOT = "https://api.sandbox.dandiarchive.org/oauth/"
 VITE_APP_OAUTH_CLIENT_ID = "Dk0zosgt1GAAKfN8LT4STJmLJXwMDPbYWYzfNtAl"
@@ -34,7 +34,7 @@ VITE_APP_SENTRY_DSN = "https://425b9a012300493d867e97785fae7b88@o308436.ingest.s
 VITE_APP_SENTRY_ENVIRONMENT = "staging"
 
 # Production
-[context.release.environment]
+[context.master.environment]
 NODE_VERSION = "20"
 VITE_APP_OAUTH_API_ROOT = "https://api.dandiarchive.org/oauth/"
 VITE_APP_OAUTH_CLIENT_ID = "Dk0zosgt1GAAKfN8LT4STJmLJXwMDPbYWYzfNtAl"

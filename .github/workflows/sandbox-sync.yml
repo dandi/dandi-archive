@@ -1,0 +1,42 @@
+name: Sync sandbox with master
+
+on:
+  push:
+    branches:
+      - master
+
+# TODO: enable when we switch to GITHUB_TOKEN
+# permissions:
+#   contents: write
+
+concurrency:
+  # Never cancel a run part way through. A queued run may still be replaced by
+  # a newer one, which is fine because every run merges the current tip of master.
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge master into sandbox
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # fetch history for all branches and tags
+          # A push made with GITHUB_TOKEN doesn't trigger other workflows, so
+          # the sandbox backend deploy and CI would never run for the merge.
+          token: ${{ secrets.GH_TOKEN }}  # TODO: switch to GITHUB_TOKEN
+          ref: sandbox
+
+      - name: Merge master
+        run: |
+          git config user.name dandibot
+          git config user.email dandibot@mit.edu
+
+          # Fast-forwards when sandbox has nothing of its own
+          if ! git merge --no-edit origin/master; then
+            echo "::error::master conflicts with sandbox. Merge master into sandbox by hand, or reset sandbox to master."
+            exit 1
+          fi
+
+          git push origin sandbox
