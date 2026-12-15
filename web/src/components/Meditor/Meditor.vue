@@ -399,8 +399,8 @@ const vjsfListener = () => {
       return;
     }
 
-    newElement.focus()
     newElement.setSelectionRange(curosrPos, curosrPos, 'forward');
+    newElement.focus()
     newElement.scroll({ left: scrollLeft, top: scrollTop });
   }, 10);
 };
