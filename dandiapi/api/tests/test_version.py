@@ -152,6 +152,28 @@ def test_published_version_metadata_computed():
     assert published_version.metadata == expected_metadata
 
 
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_version_metadata_publication_fields():
+    stale = {
+        'datePublished': '2024-01-01T00:00:00+00:00',
+        'publishedBy': {'schemaKey': 'PublishActivity'},
+        'doi': '10.80507/dandi.123456/0.123456.1234',
+        'releaseNotes': 'notes',
+    }
+    # Only a published version keeps them
+    draft = DraftVersionFactory.create()
+    draft.metadata.update(stale)
+    draft.save()
+    assert not set(stale) & set(draft.metadata)
+    assert draft.metadata['citation'].endswith(draft.metadata['url'])
+
+    published = PublishedVersionFactory.create()
+    published.metadata.update(stale)
+    published.save()
+    assert {**stale, 'doi': published.doi}.items() <= published.metadata.items()
+
+
 @pytest.mark.django_db
 def test_version_metadata_citation_draft():
     draft_version = DraftVersionFactory.create()

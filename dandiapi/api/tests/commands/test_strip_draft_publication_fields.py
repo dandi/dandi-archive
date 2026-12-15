@@ -3,7 +3,6 @@ from __future__ import annotations
 from django.core.management import call_command
 import pytest
 
-from dandiapi.api.management.commands.strip_draft_publication_fields import PUBLICATION_FIELDS
 from dandiapi.api.models import AuditRecord, Dandiset, Version
 from dandiapi.api.tests.factories import DraftVersionFactory, PublishedVersionFactory
 
@@ -45,7 +44,7 @@ def test_strip_draft_publication_fields(mocker):
         assert (version.metadata, version.modified) == state
 
     corrected = Version.objects.get(id=stale.id)
-    assert not set(PUBLICATION_FIELDS) & set(corrected.metadata)
+    assert not set(Version.PUBLICATION_FIELDS) & set(corrected.metadata)
     assert {**corrected.metadata, 'citation': None} == {
         **{k: v for k, v in stale.metadata.items() if k not in STALE},
         'citation': None,
@@ -61,7 +60,9 @@ def test_strip_draft_publication_fields(mocker):
     assert audit_record.details == {'metadata': corrected.metadata}
 
     call_command('strip_draft_publication_fields', '--all')
-    assert not set(PUBLICATION_FIELDS) & set(Version.objects.get(id=other_stale.id).metadata)
+    assert not set(Version.PUBLICATION_FIELDS) & set(
+        Version.objects.get(id=other_stale.id).metadata
+    )
     assert Version.objects.get(id=published.id).metadata == published.metadata
 
 
