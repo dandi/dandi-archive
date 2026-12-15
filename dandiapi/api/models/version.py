@@ -59,6 +59,12 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
         choices=Status.choices,
     )
     validation_errors = models.JSONField(default=list, blank=True, null=True)
+    last_validated = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text='When the metadata of this version was last validated.',
+    )
 
     # The number of assets in this version, and their total size. These are only ever modified by
     # the asset path operations in `dandiapi.api.asset_paths`, which increment and decrement them
