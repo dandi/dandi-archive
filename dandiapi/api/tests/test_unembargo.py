@@ -225,6 +225,26 @@ def test_remove_dandiset_manifest_tags():
 
 
 @pytest.mark.django_db
+def test_remove_dandiset_embargo_tags_removes_all_tags(asset_factory, embargoed_asset_blob_factory):
+    draft_version: Version = DraftVersionFactory.create(
+        dandiset__embargo_status=Dandiset.EmbargoStatus.UNEMBARGOING
+    )
+    embargoed_blob: AssetBlob = embargoed_asset_blob_factory()
+    draft_version.assets.add(asset_factory(blob=embargoed_blob))
+    write_manifest_files(draft_version.id)
+
+    # Tags are set from the database, so tags not known to it are not preserved
+    paths = [embargoed_blob.blob.name, *all_manifest_filepaths(draft_version)]
+    for path in paths:
+        default_storage.put_tags(path, {'embargoed': 'true', 'unknown': 'value'})
+
+    remove_dandiset_embargo_tags(dandiset=draft_version.dandiset)
+
+    for path in paths:
+        assert default_storage.get_tags(path) == {}
+
+
+@pytest.mark.django_db
 def test_unembargo_dandiset(
     asset_factory,
     embargoed_asset_blob_factory,
