@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import json
@@ -23,7 +24,10 @@ from dandiapi.api.manifests import _dandiset_jsonld_path
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.services.asset import _add_asset_to_version
 from dandiapi.api.services.metadata import validate_asset_metadata, validate_version_metadata
-from dandiapi.api.services.publish import _lock_dandiset_for_publishing
+from dandiapi.api.services.publish import (
+    _build_publishable_version_from_draft,
+    _lock_dandiset_for_publishing,
+)
 from dandiapi.api.tests.factories import AssetBlobFactory, DraftVersionFactory, UserFactory
 from dandiapi.zarr.models import ZarrArchiveStatus
 
@@ -242,9 +246,50 @@ def test_validate_version_metadata_malformed_schema_version(asset: Asset):
 
     assert draft_version.status == Version.Status.INVALID
     assert len(draft_version.validation_errors) == 1
-    assert draft_version.validation_errors[0]['message'].startswith(
-        'Metadata version xxx is not allowed.'
-    )
+    assert 'invalid `schemaVersion`' in draft_version.validation_errors[0]['message']
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_and_publish_migrate_old_schema_version(asset: Asset):
+    draft_version = DraftVersionFactory.create()
+    draft_version.assets.add(asset)
+    # Before 0.6.0 these had no `schemaKey`, which `migrate` adds
+    draft_version.metadata['schemaVersion'] = '0.4.4'
+    draft_version.metadata['relatedResource'] = [
+        {'url': 'https://example.com/', 'relation': 'dcite:IsDescribedBy'}
+    ]
+    draft_version.save()
+    draft_metadata = copy.deepcopy(draft_version.metadata)
+
+    tasks.validate_version_metadata_task(draft_version.id)
+    draft_version.refresh_from_db()
+    assert draft_version.validation_errors == []
+    assert draft_version.status == Version.Status.VALID
+    # Validation does not modify the draft
+    assert draft_version.metadata == draft_metadata
+
+    published_metadata = _build_publishable_version_from_draft(draft_version).metadata
+    assert published_metadata['schemaVersion'] == DANDI_SCHEMA_VERSION
+    assert published_metadata['relatedResource'][0]['schemaKey'] == 'Resource'
+    assert draft_version.metadata == draft_metadata
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_version_metadata_unmigratable(asset: Asset):
+    draft_version = DraftVersionFactory.create()
+    draft_version.assets.add(asset)
+    draft_version.metadata['schemaVersion'] = '0.4.4'
+    draft_version.metadata['about'] = None
+    draft_version.save()
+
+    tasks.validate_version_metadata_task(draft_version.id)
+    draft_version.refresh_from_db()
+
+    assert draft_version.status == Version.Status.INVALID
+    assert len(draft_version.validation_errors) == 1
+    assert draft_version.validation_errors[0]['message'].startswith('Cannot migrate metadata')
 
 
 @pytest.mark.django_db

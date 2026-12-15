@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import copy
 import datetime
 from typing import TYPE_CHECKING
 
 from dandischema.conf import get_instance_config
-from dandischema.metadata import aggregate_assets_summary, validate
+from dandischema.metadata import aggregate_assets_summary, migrate, validate
 from django.contrib.auth.models import User
 from django.db import transaction
 from more_itertools import ichunked
@@ -121,8 +120,14 @@ def _lock_dandiset_for_publishing(*, user: User, dandiset: Dandiset) -> None:  #
 
 
 def _build_publishable_version_from_draft(draft_version: Version) -> Version:
-    # Make a deep copy of the dict to avoid mutating the draft version's metadata.
-    publishable_version_metadata = copy.deepcopy(draft_version.metadata)
+    # A draft may still be in the schema version it was last saved with; what gets validated and
+    # published is its metadata in the current one. `migrate` returns a copy.
+    try:
+        publishable_version_metadata = migrate(draft_version.metadata, skip_validation=True)
+    except (AttributeError, KeyError, TypeError) as e:
+        # `migrate` does not check the types of what it goes through. Report it the way it
+        # reports the metadata it refuses, which makes the draft invalid.
+        raise ValueError(f'Cannot migrate metadata to the current schema version: {e!r}') from e
 
     now = datetime.datetime.now(datetime.UTC)
     # inject the publishedBy and datePublished fields
