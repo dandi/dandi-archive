@@ -972,7 +972,7 @@ requires-dist = [
     { name = "boto3", specifier = "==1.42.97" },
     { name = "celery", specifier = "==5.6.3" },
     { name = "dandi", extras = ["extras"], marker = "extra == 'cli'", specifier = "==0.85.0" },
-    { name = "dandischema", specifier = "==0.12.1" },
+    { name = "dandischema", specifier = "==0.14.0" },
     { name = "django", extras = ["argon2"], specifier = "==5.2.13" },
     { name = "django-allauth", specifier = "==65.16.1" },
     { name = "django-auth-style", specifier = "==0.15.0" },
@@ -1043,7 +1043,7 @@ type = [
 
 [[package]]
 name = "dandischema"
-version = "0.12.1"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema", extra = ["format"] },
@@ -1053,9 +1053,9 @@ dependencies = [
     { name = "requests" },
     { name = "zarr-checksum" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/23/b7/b44244184c16c1b1cc69070b53325965285b81843ad7755c429e1ffaa341/dandischema-0.12.1.tar.gz", hash = "sha256:481ed1da9481090d8000b3b2373a0d4876043f48d4cddc3364c18e0a97bd0c22", size = 98659, upload-time = "2025-11-26T20:16:58.672Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/e6/55c462074cb9106b553c53bc83b66b98a487ee32e154acbbe34b98c1fd9a/dandischema-0.14.0.tar.gz", hash = "sha256:963af71311c356bce99c4e056754f3a2bd1a4f33836f13d9197c399c7732176f", size = 102428, upload-time = "2026-08-05T19:32:26.784Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/16/959ccdc06e45781d3c41cd552baeaaf563ffb5fe240fbd24efd26b8b2b12/dandischema-0.12.1-py3-none-any.whl", hash = "sha256:88f84cefd7883ce15d5c2f6b92411b1d00fd76468b77950fff25381e17eaab44", size = 118561, upload-time = "2025-11-26T20:16:57.121Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/b5/0f0828a19e023ccf5535b69d434611a7cfd17fed88bc1eca7c836339c908/dandischema-0.14.0-py3-none-any.whl", hash = "sha256:fce0c6c9df5b9504a230ba44d623656f4a798507f47fc3c9b0777cda016fbb73", size = 121953, upload-time = "2026-08-05T19:32:25.634Z" },
 ]
 
 [[package]]
