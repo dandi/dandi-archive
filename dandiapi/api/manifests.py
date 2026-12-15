@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import logging
 import tempfile
 from typing import IO, TYPE_CHECKING, Any
 from urllib.parse import urlparse, urlunparse
@@ -15,6 +16,8 @@ from dandiapi.api.models import Asset, Version
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
+
+logger = logging.getLogger(__name__)
 
 
 def _s3_url(path: str) -> str:
@@ -69,6 +72,20 @@ def all_manifest_filepaths(version: Version) -> list[str]:
         _assets_yaml_path(version),
         _collection_jsonld_path(version),
     ]
+
+
+def delete_manifest_files(paths: Iterable[str]) -> None:
+    """
+    Delete the given manifest files from storage.
+
+    Missing files are ignored. A failure to delete one file is logged and does not stop the
+    remaining deletions.
+    """
+    for path in paths:
+        try:
+            default_storage.delete(path)
+        except Exception:
+            logger.exception('Failed to delete manifest file %s', path)
 
 
 @contextmanager
