@@ -227,8 +227,24 @@ const route = useRoute();
 
 const showDrafts = ref(true);
 const showEmpty = ref(props.search);
-const sortOption = ref(Number(route.query.sortOption) || 0);
-const sortDir = ref(Number(route.query.sortDir || -1));
+// Sort option and direction are written to the URL as keywords matching the
+// sorting menu (e.g. `sortOption=size&sortDir=desc`); legacy numeric values
+// (`sortOption=3&sortDir=-1`) are still accepted.
+function parseSortOption(value: unknown): number {
+  const str = String(value).toLowerCase();
+  const index = sortingOptions.findIndex((option) => option.name.toLowerCase() === str);
+  if (index !== -1) {
+    return index;
+  }
+  const num = Number(value);
+  return Number.isInteger(num) && sortingOptions[num] ? num : 0;
+}
+function parseSortDir(value: unknown): number {
+  return ['asc', '1'].includes(String(value).toLowerCase()) ? 1 : -1;
+}
+
+const sortOption = ref(parseSortOption(route.query.sortOption));
+const sortDir = ref(parseSortDir(route.query.sortDir));
 const page = ref(Number(route.query.page) || 1);
 
 const pageTitle = computed(() => ((props.search) ? route.query.search as string : props.title));
@@ -294,8 +310,8 @@ watch([showDrafts, showEmpty], () => {
 
 const queryParams = computed(() => ({
   page: String(page.value),
-  sortOption: String(sortOption.value),
-  sortDir: String(sortDir.value),
+  sortOption: sortingOptions[sortOption.value].name.toLowerCase(),
+  sortDir: (sortDir.value === 1) ? 'asc' : 'desc',
   showDrafts: String(showDrafts.value),
   showEmpty: String(showEmpty.value),
 }));

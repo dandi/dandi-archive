@@ -47,7 +47,11 @@ const stats = computed(() => [
     href: '/dandiset',
   },
   { name: 'users', value: users.value },
-  { name: 'total data size', value: filesize(size.value, { round: 1, base: 10, standard: 'si' }) },
+  {
+    name: 'total data size',
+    value: filesize(size.value, { round: 1, base: 10, standard: 'si' }),
+    href: '/dandiset?sortOption=size&sortDir=desc',
+  },
 ]);
 
 // equivalent of async created method in options API
