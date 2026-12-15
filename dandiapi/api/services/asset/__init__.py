@@ -8,7 +8,6 @@ from django.utils import timezone
 from dandiapi.api.asset_paths import (
     add_asset_paths,
     delete_asset_paths,
-    delete_asset_paths_many,
     get_conflicting_paths,
 )
 from dandiapi.api.models.asset import Asset, AssetBlob
@@ -65,6 +64,12 @@ def _add_asset_to_version(
     zarr_archive: ZarrArchive | None,
     metadata: dict,
 ) -> Asset:
+    # A zarr archive may only be referenced by assets within its own dandiset. Many checks (e.g.
+    # whether the zarr may be modified) only consider the zarr's own dandiset, so allowing it to
+    # be added to another dandiset would bypass them.
+    if zarr_archive is not None and zarr_archive.dandiset_id != version.dandiset_id:
+        raise ZarrArchiveBelongsToDifferentDandisetError
+
     # Creating an asset in an OPEN dandiset that points to an
     # embargoed blob results in that blob being unembargoed.
     # NOTE: This only applies to asset blobs, as zarrs cannot belong to
@@ -192,10 +197,6 @@ def add_asset_to_version(
     if conflicts:
         raise AssetPathConflictError(new_path=path, existing_paths=conflicts)
 
-    # Ensure zarr archive doesn't already belong to a dandiset
-    if zarr_archive and zarr_archive.dandiset != version.dandiset:
-        raise ZarrArchiveBelongsToDifferentDandisetError
-
     with transaction.atomic():
         asset = _add_asset_to_version(
             version=version,
@@ -248,7 +249,7 @@ def bulk_remove_assets_from_version(
         # Remove asset paths and the assets themselves from the version. Both of these are
         # performed for all assets at once, which is what makes this faster than deleting
         # each asset individually.
-        delete_asset_paths_many(assets, version)
+        delete_asset_paths(assets, version)
         version.assets.remove(*assets)
 
         # Trigger a version metadata validation, as saving the version might change the metadata.
