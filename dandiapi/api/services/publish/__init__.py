@@ -215,6 +215,7 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
             )
 
         draft_assets: QuerySet[Asset] = old_version.assets.filter(published=False)
+        assets_published = draft_assets.exists()
 
         # Batch bulk creates to avoid blowing up memory when there are a lot of assets
         for asset_ids_batch in ichunked(
@@ -268,8 +269,10 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
         # existing behavior.
         transaction.on_commit(lambda: _create_doi(new_version.id), robust=True)
         transaction.on_commit(lambda: write_manifest_files.delay(new_version.id))
-        # Publishing changed the draft's metadata and that of its assets
-        transaction.on_commit(lambda: write_manifest_files.delay(old_version.id))
+        # Publishing changed the draft's metadata, and that of the assets it published
+        transaction.on_commit(
+            lambda: write_manifest_files.delay(old_version.id, assets=assets_published)
+        )
 
         user = User.objects.get(id=user_id)
         audit.publish_dandiset(

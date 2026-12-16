@@ -289,6 +289,25 @@ def test_validate_and_publish_migrate_old_schema_version(
 
 @pytest.mark.ai_generated
 @pytest.mark.django_db
+def test_publish_no_new_assets_leaves_draft_asset_manifests(
+    published_asset_factory, django_capture_on_commit_callbacks
+):
+    user = UserFactory.create()
+    draft_version = DraftVersionFactory.create(
+        status=Version.Status.PUBLISHING, dandiset__owners=[user]
+    )
+    draft_version.assets.add(published_asset_factory())
+
+    with django_capture_on_commit_callbacks(execute=True):
+        tasks.publish_dandiset_task(draft_version.dandiset.id, user.id)
+
+    # No asset got published, so only the draft's own manifests are rewritten
+    assert default_storage.exists(_dandiset_jsonld_path(draft_version))
+    assert not default_storage.exists(_assets_jsonld_path(draft_version))
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
 def test_lock_dandiset_for_publishing_unmigratable(draft_asset_factory):
     user = UserFactory.create()
     draft_version = DraftVersionFactory.create(status=Version.Status.VALID, dandiset__owners=[user])
