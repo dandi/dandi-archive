@@ -268,9 +268,8 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
         # existing behavior.
         transaction.on_commit(lambda: _create_doi(new_version.id), robust=True)
         transaction.on_commit(lambda: write_manifest_files.delay(new_version.id))
-        # The draft's own metadata changed above. Its asset manifests, as costly to write as
-        # the published version's, are left for the draft's next change, as they were before.
-        transaction.on_commit(lambda: write_manifest_files.delay(old_version.id, assets=False))
+        # Publishing changed the draft's metadata and that of its assets
+        transaction.on_commit(lambda: write_manifest_files.delay(old_version.id))
 
         user = User.objects.get(id=user_id)
         audit.publish_dandiset(

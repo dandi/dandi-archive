@@ -280,10 +280,11 @@ def test_validate_and_publish_migrate_old_schema_version(
     for version in (draft_version, draft_version.dandiset.versions.latest('created')):
         assert version.metadata['schemaVersion'] == DANDI_SCHEMA_VERSION
         assert version.metadata['relatedResource'][0]['schemaKey'] == 'Resource'
-    # ... and so says the draft's manifest, written without those of its assets
+    # ... and the draft's manifests are rewritten, with its now published asset
     with default_storage.open(_dandiset_jsonld_path(draft_version)) as f:
         assert json.loads(f.read())['schemaVersion'] == DANDI_SCHEMA_VERSION
-    assert not default_storage.exists(_assets_jsonld_path(draft_version))
+    with default_storage.open(_assets_jsonld_path(draft_version)) as f:
+        assert 'datePublished' in json.loads(f.read())[0]
 
 
 @pytest.mark.ai_generated
