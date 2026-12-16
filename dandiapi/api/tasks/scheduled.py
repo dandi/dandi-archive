@@ -25,13 +25,7 @@ from dandiapi.api.models.asset import Asset
 from dandiapi.api.models.dandiset import Dandiset
 from dandiapi.api.models.stats import ApplicationStats
 from dandiapi.api.services.garbage_collection import garbage_collect
-from dandiapi.api.services.metadata import version_aggregate_assets_summary
-from dandiapi.api.services.metadata.exceptions import VersionMetadataConcurrentlyModifiedError
-from dandiapi.api.tasks import (
-    validate_asset_metadata_task,
-    validate_version_metadata_task,
-    write_manifest_files,
-)
+from dandiapi.api.tasks import validate_asset_metadata_task, validate_version_metadata_task
 from dandiapi.zarr.models import ZarrArchiveStatus
 from dandiapi.zarr.tasks import delete_expired_zarr_upload_urls, ingest_deferred_zarr_archives
 
@@ -53,16 +47,6 @@ def throttled_iterator(iterable: Iterable, max_per_second: int = 100) -> Iterabl
     for item in iterable:
         yield item
         time.sleep(1 / max_per_second)
-
-
-@shared_task(
-    soft_time_limit=300,
-    autoretry_for=(VersionMetadataConcurrentlyModifiedError,),
-    retry_backoff=True,
-)
-def aggregate_assets_summary_task(version_id: int):
-    version = Version.objects.get(id=version_id)
-    version_aggregate_assets_summary(version)
 
 
 @shared_task(soft_time_limit=30)
@@ -100,12 +84,8 @@ def validate_draft_version_metadata():
     if pending_draft_versions_count > 0:
         logger.info('Found %s versions to validate', pending_draft_versions_count)
         for draft_version_id in pending_draft_versions.iterator():
+            # It also aggregates the assetsSummary, and has the manifests written out after that
             validate_version_metadata_task.delay(draft_version_id)
-            aggregate_assets_summary_task.delay(draft_version_id)
-
-            # Revalidation should be triggered every time a version is modified,
-            # so now is a good time to write out the manifests as well.
-            write_manifest_files.delay(draft_version_id)
     else:
         logger.debug('Found no versions to validate')
 
