@@ -154,14 +154,29 @@ def test_validate_asset_metadata_saves_version(draft_asset: Asset):
 
     # Update version with queryset so modified isn't auto incremented
     old_datetime = datetime.datetime.fromtimestamp(1573782390).astimezone(datetime.UTC)
-    Version.objects.filter(id=draft_version.id).update(modified=old_datetime)
+    Version.objects.filter(id=draft_version.id).update(
+        modified=old_datetime, status=Version.Status.VALID
+    )
 
     # Run task
     tasks.validate_asset_metadata_task(draft_asset.id)
 
-    # Test that version has new modified timestamp
+    # Test that version has new modified timestamp, and is to be validated anew
     draft_version.refresh_from_db()
     assert draft_version.modified != old_datetime
+    assert draft_version.status == Version.Status.PENDING
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_asset_metadata_leaves_publishing_version(draft_asset: Asset):
+    draft_version = DraftVersionFactory.create(status=Version.Status.PUBLISHING)
+    draft_version.assets.add(draft_asset)
+
+    tasks.validate_asset_metadata_task(draft_asset.id)
+
+    draft_version.refresh_from_db()
+    assert draft_version.status == Version.Status.PUBLISHING
 
 
 @pytest.mark.django_db
@@ -182,6 +197,22 @@ def test_validate_version_metadata(asset: Asset):
 
     # Ensure modified field was updated
     assert draft_version.modified > old_modified
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_version_metadata_writes_manifests(
+    draft_asset_factory, django_capture_on_commit_callbacks
+):
+    draft_version = DraftVersionFactory.create()
+    draft_version.assets.add(draft_asset_factory(status=Asset.Status.VALID))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        tasks.validate_version_metadata_task(draft_version.id)
+
+    # The manifests are written once the assetsSummary is aggregated, so have it
+    with default_storage.open(_dandiset_jsonld_path(draft_version)) as f:
+        assert json.load(f)['assetsSummary']['numberOfFiles'] == 1
 
 
 @pytest.mark.django_db
@@ -206,9 +237,9 @@ def test_validate_version_metadata_non_pending_version(asset: Asset):
 
 
 @pytest.mark.django_db
-def test_validate_version_metadata_no_side_effects(asset: Asset):
+def test_validate_version_metadata_no_side_effects(asset_factory):
     draft_version = DraftVersionFactory.create()
-    draft_version.assets.add(asset)
+    draft_version.assets.add(asset_factory(status=Asset.Status.VALID))
 
     # Set the version `status` and `validation_errors` fields to something
     # which can't be a result of validate_version_metadata
@@ -222,9 +253,10 @@ def test_validate_version_metadata_no_side_effects(asset: Asset):
     draft_version.refresh_from_db()
     new_data = model_to_dict(draft_version)
 
-    # Check that change is isolated to these two fields
+    # Check that change is isolated to these two fields, and the aggregated assetsSummary
     assert old_data.pop('status') != new_data.pop('status')
     assert old_data.pop('validation_errors') != new_data.pop('validation_errors')
+    assert old_data['metadata'].pop('assetsSummary') != new_data['metadata'].pop('assetsSummary')
     assert old_data == new_data
 
 

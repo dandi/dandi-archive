@@ -8,16 +8,15 @@ import dandischema.exceptions
 from dandischema.metadata import aggregate_assets_summary, validate
 from django.conf import settings
 from django.db import transaction
-from django.db.models.query_utils import Q
 from django.utils import timezone
 
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.services.metadata.exceptions import (
     AssetHasBeenPublishedError,
     VersionHasBeenPublishedError,
-    VersionMetadataConcurrentlyModifiedError,
 )
 from dandiapi.api.services.publish import _build_publishable_version_from_draft
+from dandiapi.api.tasks import write_manifest_files
 
 if TYPE_CHECKING:
     import jsonschema.exceptions
@@ -82,47 +81,33 @@ def validate_asset_metadata(*, asset: Asset) -> bool:
             id=asset.id, status=asset_state, metadata=asset.metadata, published=False
         ).update(status=asset.status, validation_errors=asset.validation_errors)
         if updated_asset:
-            # Update modified timestamps on all draft versions this asset belongs to
-            asset.versions.filter(version='draft').update(modified=timezone.now())
+            # The draft versions this asset belongs to need their assetsSummary aggregated anew,
+            # and to be validated with it
+            asset.versions.filter(version='draft').exclude(status=Version.Status.PUBLISHING).update(
+                status=Version.Status.PENDING, modified=timezone.now()
+            )
         else:
             logger.info('Asset %s was modified while validating', asset.id)
 
         return updated_asset
 
 
-def version_aggregate_assets_summary(version: Version) -> None:
-    if version.version != 'draft':
-        raise VersionHasBeenPublishedError
-
-    assets_summary = aggregate_assets_summary(
+def _aggregate_assets_summary(version: Version) -> dict:
+    return aggregate_assets_summary(
         asset.full_metadata
         for asset in version.assets.filter(status=Asset.Status.VALID)
         .select_related('blob', 'zarr', 'zarr__dandiset')
         .iterator()
     )
 
-    # An unchanged summary is not a modification; do not bump `modified`.
-    if assets_summary == version.metadata.get('assetsSummary'):
-        logger.info('assetsSummary for version %s is unchanged; not updating', version.id)
-        return
 
-    updated_metadata = {**version.metadata, 'assetsSummary': assets_summary}
-
-    updated_count = Version.objects.filter(id=version.id, metadata=version.metadata).update(
-        modified=timezone.now(), metadata=updated_metadata
-    )
-    if updated_count == 0:
-        logger.info('Skipped updating assetsSummary for version %s', version.id)
-        raise VersionMetadataConcurrentlyModifiedError
-
-
-def validate_version_metadata(*, version: Version) -> None:
+def validate_version_metadata(*, version: Version) -> None:  # noqa: C901
     def _build_validatable_version_metadata(version: Version) -> dict:
         schema_config = get_instance_config()
 
         # since Version.Status.VALID is a proxy for a version being publishable, we need to
         # validate against the PublishedDandiset schema even though we lack several things
-        # at validation time: id, url, doi, and assetsSummary. this tricks the validator into
+        # at validation time: id, url, and doi. this tricks the validator into
         # giving us the useful errors we need but ignoring the other errors we can't satisfy yet.
         publishable_version = _build_publishable_version_from_draft(version)
         metadata_for_validation = publishable_version.metadata
@@ -138,13 +123,6 @@ def validate_version_metadata(*, version: Version) -> None:
         metadata_for_validation['doi'] = (
             f'{schema_config.doi_prefix}/{schema_config.instance_name.lower()}.123456/0.123456.1234'
         )
-        metadata_for_validation['assetsSummary'] = {
-            'schemaKey': 'AssetsSummary',
-            'numberOfBytes': 1
-            if version.assets.filter(Q(blob__size__gt=0) | Q(zarr__size__gt=0)).exists()
-            else 0,
-            'numberOfFiles': 1 if version.assets.exists() else 0,
-        }
         return metadata_for_validation
 
     def _get_version_validation_result(
@@ -175,26 +153,67 @@ def validate_version_metadata(*, version: Version) -> None:
     if version.version != 'draft':
         raise VersionHasBeenPublishedError
 
+    # Aggregating the assets may take minutes, so it is done before locking the version, and
+    # counts only if nothing changed meanwhile: any change to the version or to its assets sets
+    # `modified`.
+    version_qs = Version.objects.filter(id=version_id)
+    modified = (
+        version_qs.filter(status=Version.Status.PENDING).values_list('modified', flat=True).first()
+    )
+    if modified is None:
+        logger.info('Version %s is gone or not pending, skipping validation', version_id)
+        return
+    assets_summary, aggregation_errors = None, []
+    try:
+        assets_summary = _aggregate_assets_summary(version)
+    except (KeyError, TypeError, ValueError) as e:
+        # E.g. the current dandischema refusing assets which an earlier one found valid. Left
+        # pending, the version would be tried again every minute.
+        logger.exception('Cannot aggregate the assets of version %s', version_id)
+        aggregation_errors = [{'field': 'assetsSummary', 'message': f'Cannot aggregate: {e!r}'}]
+
     with transaction.atomic():
         # validating version metadata needs to lock the version to avoid racing with
-        # other modifications e.g. aggregate_assets_summary.
-        version_qs = Version.objects.filter(id=version_id).select_for_update()
+        # other modifications.
+        version_qs = version_qs.select_for_update()
         current_version = version_qs.first()
 
-        # It's possible for this version to get deleted during execution of this function.
-        # If that happens *before* the select_for_update query, return early.
-        if current_version is None:
-            logger.info('Version %s no longer exists, skipping validation', version_id)
+        # The version may have been deleted, or validated by another run, meanwhile
+        if current_version is None or current_version.status != Version.Status.PENDING:
+            logger.info('Version %s is gone or validated meanwhile, skipping', version_id)
             return
 
-        # If the version has since been modified, return early
-        if current_version.status != Version.Status.PENDING:
-            logger.info(
-                'Skipping validation for version with a status of %s', current_version.status
-            )
-            return
-
-        # Set to validating and continue
-        version_qs.update(status=Version.Status.VALIDATING)
+        stored = (
+            current_version.status,
+            current_version.validation_errors,
+            current_version.metadata.get('assetsSummary'),
+        )
+        if assets_summary is not None:
+            current_version.metadata['assetsSummary'] = assets_summary
         status, errors = _get_version_validation_result(current_version)
-        version_qs.update(status=status, validation_errors=errors, modified=timezone.now())
+
+        # Errors of the assetsSummary are reported only if it is of all the assets as they are
+        # now. It is of the valid ones, and until all are such the version cannot be published
+        # anyway, and gets pending again whenever an asset is validated.
+        changed = current_version.modified != modified
+        all_valid = not current_version.assets.exclude(status=Asset.Status.VALID).exists()
+        if aggregation_errors or changed or not all_valid:
+            errors = [
+                e for e in errors if not e['field'].startswith('assetsSummary')
+            ] + aggregation_errors
+            status = Version.Status.INVALID if errors else Version.Status.VALID
+        if changed:
+            logger.info('Version %s changed while aggregating, leaving it pending', version_id)
+            status = Version.Status.PENDING
+
+        # A run finding nothing new must not set `modified`, or runs overlapping on a large
+        # dandiset would keep each other from ever concluding.
+        if (status, errors, current_version.metadata.get('assetsSummary')) != stored:
+            version_qs.update(
+                status=status,
+                validation_errors=errors,
+                metadata=current_version.metadata,
+                modified=timezone.now(),
+            )
+            # After the commit, for the manifests to have the assetsSummary just stored
+            transaction.on_commit(lambda: write_manifest_files.delay(version_id))

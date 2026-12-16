@@ -8,6 +8,7 @@ from dandischema.conf import get_instance_config
 from dandischema.consts import DANDI_SCHEMA_VERSION
 from dandischema.models import AccessType
 from django.conf import settings
+from django.utils import timezone
 from freezegun import freeze_time
 import pytest
 
@@ -15,12 +16,8 @@ from dandiapi.api import tasks
 from dandiapi.api.asset_paths import add_version_asset_paths
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.models.dandiset import Dandiset
-from dandiapi.api.services.metadata import (
-    validate_asset_metadata,
-    validate_version_metadata,
-    version_aggregate_assets_summary,
-)
-from dandiapi.api.services.metadata.exceptions import VersionMetadataConcurrentlyModifiedError
+from dandiapi.api.services import metadata as metadata_service
+from dandiapi.api.services.metadata import validate_asset_metadata, validate_version_metadata
 from dandiapi.api.services.publish import _build_publishable_version_from_draft, publish_dandiset
 from dandiapi.api.tasks.scheduled import validate_pending_asset_metadata
 from dandiapi.api.tests.factories import (
@@ -257,7 +254,7 @@ def test_version_aggregate_assets_summary_valid_assets(draft_asset_factory):
     valid_asset = draft_asset_factory(status=Asset.Status.VALID)
     invalid_asset = draft_asset_factory(status=Asset.Status.INVALID)
     draft_version.assets.add(valid_asset, invalid_asset)
-    version_aggregate_assets_summary(draft_version)
+    validate_version_metadata(version=draft_version)
     draft_version.refresh_from_db()
     assert draft_version.metadata['assetsSummary']['numberOfFiles'] == 1
 
@@ -362,41 +359,102 @@ def test_version_publish_version(asset):
 
 @pytest.mark.django_db
 def test_version_aggregate_assets_summary(draft_asset_factory):
-    version = DraftVersionFactory.create(status=Version.Status.VALID)
+    version = DraftVersionFactory.create()
     asset = draft_asset_factory(status=Asset.Status.VALID)
     version.assets.add(asset)
 
-    version_aggregate_assets_summary(version)
+    validate_version_metadata(version=version)
     version.refresh_from_db()
 
+    assert version.status == Version.Status.VALID
     assert version.metadata['assetsSummary']['numberOfBytes'] == asset.blob.size
     assert version.metadata['assetsSummary']['numberOfFiles'] == 1
     assert version.metadata['assetsSummary']['schemaKey'] == 'AssetsSummary'
 
 
+@pytest.mark.ai_generated
 @pytest.mark.django_db
-def test_version_aggregate_assets_summary_unchanged_keeps_modified(draft_asset_factory):
-    version = DraftVersionFactory.create(status=Version.Status.VALID)
-    asset = draft_asset_factory(status=Asset.Status.VALID)
+def test_version_changed_while_aggregating_stays_pending(draft_asset_factory, mocker):
+    version = DraftVersionFactory.create()
+    late_asset = draft_asset_factory(status=Asset.Status.PENDING)
+    version.assets.add(draft_asset_factory(status=Asset.Status.VALID), late_asset)
+    aggregate = metadata_service._aggregate_assets_summary
+    changes = [
+        lambda: validate_asset_metadata(asset=late_asset),
+        # as another run, overlapping this one, does on storing what it aggregated
+        lambda: Version.objects.filter(id=version.id).update(modified=timezone.now()),
+    ]
+
+    def aggregate_then_change(version):
+        assets_summary = aggregate(version)
+        assert changes.pop(0)()
+        return assets_summary
+
+    mocker.patch.object(
+        metadata_service, '_aggregate_assets_summary', side_effect=aggregate_then_change
+    )
+    validate_version_metadata(version=version)
+    version.refresh_from_db()
+    # All the assets are valid by now, but not all of them got aggregated
+    assert version.status == Version.Status.PENDING
+    assert version.metadata['assetsSummary']['numberOfFiles'] == 1
+
+    validate_version_metadata(version=version)
+    version.refresh_from_db()
+    assert version.status == Version.Status.PENDING
+    assert version.metadata['assetsSummary']['numberOfFiles'] == 2
+
+    # With nothing new to store `modified` is left alone, for the run after it to conclude
+    touched = timezone.now()
+    changes.append(lambda: Version.objects.filter(id=version.id).update(modified=touched))
+    validate_version_metadata(version=version)
+    version.refresh_from_db()
+    assert version.modified == touched
+
+    mocker.stopall()
+    validate_version_metadata(version=version)
+    version.refresh_from_db()
+    assert version.status == Version.Status.VALID
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_version_assets_summary_errors_only_once_all_assets_valid(draft_asset_factory):
+    version = DraftVersionFactory.create()
+    asset = draft_asset_factory(status=Asset.Status.PENDING)
     version.assets.add(asset)
 
-    version_aggregate_assets_summary(version)
+    # No valid asset to aggregate yet, which is not to be reported as a dandiset without files
+    validate_version_metadata(version=version)
     version.refresh_from_db()
-    modified = version.modified
-    metadata = version.metadata
+    assert version.metadata['assetsSummary']['numberOfFiles'] == 0
+    assert (version.status, version.validation_errors) == (Version.Status.VALID, [])
+    assert not version.publishable
 
-    # Re-aggregating with nothing changed must not touch the version.
-    version_aggregate_assets_summary(version)
+    assert validate_asset_metadata(asset=asset)
     version.refresh_from_db()
-    assert version.modified == modified
-    assert version.metadata == metadata
+    assert version.status == Version.Status.PENDING
+    validate_version_metadata(version=version)
+    version.refresh_from_db()
+    assert version.metadata['assetsSummary']['numberOfFiles'] == 1
+    assert version.publishable
 
-    # ...but a real change still updates both.
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_version_assets_cannot_be_aggregated(draft_asset_factory, mocker):
+    version = DraftVersionFactory.create()
     version.assets.add(draft_asset_factory(status=Asset.Status.VALID))
-    version_aggregate_assets_summary(version)
+    summary = version.metadata['assetsSummary']
+    mocker.patch.object(metadata_service, '_aggregate_assets_summary', side_effect=KeyError('boom'))
+
+    validate_version_metadata(version=version)
     version.refresh_from_db()
-    assert version.metadata['assetsSummary']['numberOfFiles'] == 2
-    assert version.modified > modified
+    assert version.status == Version.Status.INVALID
+    assert version.validation_errors == [
+        {'field': 'assetsSummary', 'message': "Cannot aggregate: KeyError('boom')"}
+    ]
+    assert version.metadata['assetsSummary'] == summary
 
 
 @pytest.mark.django_db
@@ -420,18 +478,6 @@ def test_version_publish_draft_version_metadata_updates(draft_asset_factory):
     assert 'datePublished' in published_version.metadata
     assert 'publishedBy' not in version.metadata
     assert 'datePublished' not in version.metadata
-
-
-@pytest.mark.django_db
-def test_version_aggregate_assets_summary_metadata_modified(draft_asset_factory):
-    version = DraftVersionFactory.create(status=Version.Status.VALID)
-    asset = draft_asset_factory(status=Asset.Status.VALID)
-    version.assets.add(asset)
-
-    # Modify the metadata passed to the function so that it's mismatched
-    version.metadata['foo'] = 'bar'
-    with pytest.raises(VersionMetadataConcurrentlyModifiedError):
-        version_aggregate_assets_summary(version)
 
 
 @pytest.mark.django_db
