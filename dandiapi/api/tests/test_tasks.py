@@ -261,14 +261,14 @@ def test_validate_and_publish_migrate_old_schema_version(
         {'url': 'https://example.com/', 'relation': 'dcite:IsDescribedBy'}
     ]
     draft_version.save()
-    draft_metadata = copy.deepcopy(draft_version.metadata)
+    draft_metadata = copy.deepcopy(draft_version.metadata) | {'assetsSummary': None}
 
     tasks.validate_version_metadata_task(draft_version.id)
     draft_version.refresh_from_db()
     assert draft_version.validation_errors == []
     assert draft_version.status == Version.Status.VALID
-    # Validation does not modify the draft
-    assert draft_version.metadata == draft_metadata
+    # Validation does not migrate the draft
+    assert draft_version.metadata | {'assetsSummary': None} == draft_metadata
 
     _lock_dandiset_for_publishing(user=user, dandiset=draft_version.dandiset)
     with django_capture_on_commit_callbacks(execute=True):
