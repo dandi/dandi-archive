@@ -20,7 +20,7 @@ from zarr_checksum.checksum import EMPTY_CHECKSUM
 from zarr_checksum.generators import ZarrArchiveFile
 
 from dandiapi.api import tasks
-from dandiapi.api.manifests import _dandiset_jsonld_path
+from dandiapi.api.manifests import _assets_jsonld_path, _dandiset_jsonld_path
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.services.asset import _add_asset_to_version
 from dandiapi.api.services.metadata import validate_asset_metadata, validate_version_metadata
@@ -280,6 +280,10 @@ def test_validate_and_publish_migrate_old_schema_version(
     for version in (draft_version, draft_version.dandiset.versions.latest('created')):
         assert version.metadata['schemaVersion'] == DANDI_SCHEMA_VERSION
         assert version.metadata['relatedResource'][0]['schemaKey'] == 'Resource'
+    # ... and so says the draft's manifest, written without those of its assets
+    with default_storage.open(_dandiset_jsonld_path(draft_version)) as f:
+        assert json.loads(f.read())['schemaVersion'] == DANDI_SCHEMA_VERSION
+    assert not default_storage.exists(_assets_jsonld_path(draft_version))
 
 
 @pytest.mark.ai_generated
