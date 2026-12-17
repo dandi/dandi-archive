@@ -22,13 +22,12 @@
           >
             <v-col class="splash-text my-12">
               <div class="text-h2 font-weight-thin text-center text-light-blue-darken-1">
-                The DANDI Archive
+                DANDI Archive
               </div>
               <div class="text-h6 font-weight-light text-center">
                 The BRAIN Initiative archive for publishing and sharing
-                neurophysiology data including electrophysiology,
-                optophysiology, and behavioral time-series, and images from
-                immunostaining experiments.
+                neuroscience data, including electrophysiology, optical
+                physiology, behavior, and microscopy.
               </div>
             </v-col>
           </v-row>
