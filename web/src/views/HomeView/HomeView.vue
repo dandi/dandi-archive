@@ -27,7 +27,7 @@
               <div class="text-h6 font-weight-light text-center">
                 The BRAIN Initiative archive for publishing and sharing
                 neuroscience data, including electrophysiology, optical
-                physiology, behavior, and microscopy.
+                physiology, behavior, microscopy, and neuroimaging.
               </div>
             </v-col>
           </v-row>
