@@ -30,18 +30,20 @@
                 optophysiology, and behavioral time-series, and images from
                 immunostaining experiments.
               </div>
+              <StatsBar class="mt-8" />
             </v-col>
           </v-row>
         </v-container>
       </v-img>
     </v-row>
     <v-row no-gutters>
-      <v-col class="bg-grey-darken-2 pa-12">
-        <DandisetSearchField :dense="false" />
-        <AppTiles />
+      <v-col class="bg-grey-lighten-5 pb-12">
+        <v-container class="py-0">
+          <DandisetSearchField :dense="false" />
+          <AppTiles />
+        </v-container>
       </v-col>
     </v-row>
-    <StatsBar />
   </v-container>
 </template>
 

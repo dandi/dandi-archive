@@ -5,11 +5,15 @@
   >
     <h2
       id="app-tiles-heading"
-      class="app-tiles-heading"
+      class="app-tiles-heading text-medium-emphasis"
     >
       More ways to explore DANDI data
     </h2>
-    <v-row dense>
+    <!-- mx-n4 lines the thumbnails up with the heading. -->
+    <v-row
+      dense
+      class="mx-n4"
+    >
       <v-col
         v-for="app in APPS"
         :key="app.name"
@@ -20,7 +24,8 @@
           :href="app.url"
           target="_blank"
           rel="noopener"
-          class="app-tile d-flex align-center h-100 pa-3 ga-3"
+          variant="text"
+          class="app-tile bg-transparent d-flex align-center h-100 pa-3 ga-3"
         >
           <img
             :src="app.image"
@@ -86,7 +91,6 @@ const APPS = [
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.75);
   margin-bottom: 10px;
 }
 .app-tile {
