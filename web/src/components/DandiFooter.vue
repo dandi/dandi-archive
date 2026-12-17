@@ -16,7 +16,7 @@
           <div class="text-medium-emphasis mb-2">
             Version
             <a
-              class="text-medium-emphasis"
+              class="version-link text-medium-emphasis"
               :href="githubLink"
               target="_blank"
               rel="noopener"
