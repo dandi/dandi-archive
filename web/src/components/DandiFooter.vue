@@ -16,7 +16,7 @@
             v-if="group.showVersion"
             class="text-medium-emphasis"
           >
-            &copy; 2019–{{ currentYear }} The DANDI Team
+            &copy; 2019–{{ currentYear }} DANDI
             <span class="text-disabled mx-1">·</span>
             Version
             <a
@@ -60,7 +60,7 @@ const currentYear = new Date().getFullYear();
 
 const LINK_GROUPS = [
   {
-    title: 'The DANDI Archive',
+    title: 'DANDI Archive',
     showVersion: true,
     links: [
       { text: 'Terms', href: `${dandiDocumentationUrl}/terms-policies/terms/` },
@@ -69,7 +69,7 @@ const LINK_GROUPS = [
     ],
   },
   {
-    title: 'Funding / In-Kind Support',
+    title: 'Sponsors',
     links: [
       { text: 'BRAIN Initiative', href: 'https://braininitiative.nih.gov/' },
       { text: 'NIMH', href: 'https://www.nimh.nih.gov/index.shtml' },
