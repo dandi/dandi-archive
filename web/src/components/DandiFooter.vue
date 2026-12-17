@@ -54,7 +54,7 @@
 import CookieBanner from './CookieBanner.vue';
 import { dandiDocumentationUrl } from '@/utils/constants';
 
-const version = import.meta.env.VITE_APP_VERSION;
+const version = import.meta.env.VITE_APP_VERSION.replace(/^v/, '');
 const githubLink = import.meta.env.VITE_APP_GIT_REVISION ? `https://github.com/dandi/dandi-archive/commit/${import.meta.env.VITE_APP_GIT_REVISION}` : 'https://github.com/dandi/dandi-archive';
 const currentYear = new Date().getFullYear();
 
