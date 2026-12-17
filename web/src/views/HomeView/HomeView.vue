@@ -37,7 +37,7 @@
       </v-img>
     </v-row>
     <v-row no-gutters>
-      <v-col class="bg-grey-lighten-4 border-t py-12">
+      <v-col class="bg-grey-lighten-5 pb-12">
         <v-container class="py-0">
           <DandisetSearchField :dense="false" />
           <AppTiles />
