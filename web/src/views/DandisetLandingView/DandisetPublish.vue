@@ -125,6 +125,67 @@
                       <v-btn
                         :color="showPublishWarning ? 'error' : 'success'"
                         variant="flat"
+                        @click="showReleaseNotesDialog"
+                      >
+                        Continue
+                        <v-icon>
+                          mdi-arrow-right
+                        </v-icon>
+                      </v-btn>
+                    </v-card-actions>
+                  </v-card>
+                </v-dialog>
+
+                <v-dialog
+                  v-model="showReleaseNotesDialogVisible"
+                  width="600"
+                >
+                  <v-card>
+                    <v-card-title class="text-h5 bg-grey-lighten-2">
+                      Release Notes (Optional)
+                    </v-card-title>
+
+                    <v-card-text class="pt-4">
+                      <p class="text-body-2 mb-4">
+                        Provide a brief description of changes in this release.
+                        This will help users understand what's new or different in this version.
+                      </p>
+                      <v-textarea
+                        v-model="releaseNotes"
+                        label="Release Notes"
+                        placeholder="Enter release notes here..."
+                        rows="6"
+                        variant="outlined"
+                        counter="5000"
+                        maxlength="5000"
+                        hint="Optional: Describe the changes, improvements, or fixes in this release"
+                        persistent-hint
+                      />
+                      <v-alert
+                        v-if="containsZarr"
+                        type="warning"
+                        variant="tonal"
+                        density="compact"
+                        class="mt-4 text-body-2"
+                      >
+                        This dandiset contains Zarr archives. Once published, they can no longer
+                        be modified. Any later changes must be uploaded as a new Zarr archive.
+                      </v-alert>
+                    </v-card-text>
+
+                    <v-divider />
+
+                    <v-card-actions class="justify-end">
+                      <v-btn
+                        color="dropzone"
+                        variant="flat"
+                        @click="cancelReleaseNotes"
+                      >
+                        Cancel
+                      </v-btn>
+                      <v-btn
+                        :color="showPublishWarning ? 'error' : 'success'"
+                        variant="flat"
                         @click="publish"
                       >
                         Publish
@@ -163,24 +224,49 @@
             v-for="(version, i) in allVersions"
             :key="i"
             :class="'opacity-100 ' + (i === (allVersions?.length || 0) - 1 ? 'border-b-0' : 'border-b')"
-            :disabled="version.version === currentDandiset?.version"
             @click="setVersion(version)"
           >
-            <div class="d-flex align-center justify-space-between">
-              <v-list-item-title class="d-flex align-center">
+            <div class="d-flex align-center justify-space-between ga-2">
+              <div
+                class="d-flex align-center"
+                style="min-width: 0"
+              >
                 <v-icon
                   v-if="version.version === currentDandiset?.version"
-                  class="mr-2"
+                  class="mr-1 flex-shrink-0"
                   size="small"
                   color="primary"
                 >
                   mdi-arrow-right-thick
                 </v-icon>
-                <span :class="currentDandiset?.version === version.version ? 'font-weight-bold' : ''">{{ version?.version.toUpperCase() || '' }}</span>
-              </v-list-item-title>
-              <v-list-item-subtitle class="text-caption">
-                {{ version ? formatDate(version.modified) : '' }}
-              </v-list-item-subtitle>
+                <div style="min-width: 0">
+                  <v-list-item-title
+                    class="text-truncate"
+                    :class="currentDandiset?.version === version.version ? 'font-weight-bold' : ''"
+                  >
+                    {{ version?.version.toUpperCase() || '' }}
+                  </v-list-item-title>
+                  <v-list-item-subtitle class="text-caption">
+                    {{ version ? formatDate(version.modified) : '' }}
+                  </v-list-item-subtitle>
+                </div>
+              </div>
+              <v-tooltip
+                v-if="version.release_notes"
+                text="View release notes"
+                location="top"
+              >
+                <template #activator="{ props: tooltipProps }">
+                  <v-btn
+                    v-bind="tooltipProps"
+                    icon="mdi-text-box-outline"
+                    variant="text"
+                    size="x-small"
+                    class="flex-shrink-0"
+                    @click.stop="showVersionReleaseNotes(version)"
+                  />
+                </template>
+              </v-tooltip>
             </div>
           </v-list-item>
         </v-list>
@@ -195,8 +281,42 @@
       </v-card-text>
     </v-card>
 
-    <v-snackbar :model-value="!!alreadyBeingPublishedError">
-      This dandiset is already being published. Please wait for publishing to complete.
+    <v-dialog
+      v-model="showReleaseNotesViewDialog"
+      width="600"
+    >
+      <v-card>
+        <v-card-title class="text-h5 bg-grey-lighten-2">
+          Release Notes - {{ selectedVersionForNotes?.version.toUpperCase() }}
+        </v-card-title>
+
+        <v-card-text class="pt-4">
+          <p class="text-body-2 mb-2 text-grey-darken-1">
+            {{ formatDate(selectedVersionForNotes?.modified || '') }}
+          </p>
+          <p class="text-body-1 text-pre-wrap">
+            {{ selectedVersionForNotes?.release_notes }}
+          </p>
+        </v-card-text>
+
+        <v-divider />
+
+        <v-card-actions class="justify-end">
+          <v-btn
+            color="primary"
+            variant="flat"
+            @click="showReleaseNotesViewDialog = false"
+          >
+            Close
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+    <v-snackbar
+      :model-value="!!publishError"
+      @update:model-value="publishError = ''"
+    >
+      {{ publishError }}
     </v-snackbar>
     <v-snackbar :model-value="!!newlyPublishedVersion">
       Publish complete.
@@ -287,8 +407,10 @@ const isPublishing = ref(false);
 // The version that resulted from the recent publish, if applicable
 const newlyPublishedVersion = ref('');
 
-const alreadyBeingPublishedError = ref(false);
+// The reason the most recent publish request was rejected, if applicable
+const publishError = ref('');
 
+// Publishing makes any zarr archives in the dandiset immutable, so the user is warned beforehand
 const containsZarr = ref(false);
 watchEffect(async () => {
   if (currentDandiset.value) {
@@ -328,9 +450,6 @@ const publishDisabledMessage: ComputedRef<string> = computed(() => {
   }
   if (isPublishing.value) {
     return 'This dandiset is being published, please wait.';
-  }
-  if (containsZarr.value) {
-    return 'Dandisets containing Zarr archives cannot currently be published.';
   }
   return '';
 });
@@ -393,6 +512,10 @@ const showPublishWarning: ComputedRef<boolean> = computed(
 const showPublishWarningDialog = ref(false);
 
 const showPublishChecklistDialog = ref(false);
+const showReleaseNotesDialogVisible = ref(false);
+const releaseNotes = ref('');
+const showReleaseNotesViewDialog = ref(false);
+const selectedVersionForNotes = ref<Version | null>(null);
 
 function formatDate(date: string): string {
   return moment(date).format('ll');
@@ -421,6 +544,15 @@ function setVersion({ version }: Version) {
   }
 }
 
+function showReleaseNotesDialog() {
+  showPublishChecklistDialog.value = false;
+  showReleaseNotesDialogVisible.value = true;
+}
+function cancelReleaseNotes() {
+  showReleaseNotesDialogVisible.value = false;
+  releaseNotes.value = '';
+}
+
 async function publish() {
   if (currentDandiset.value) {
     // If user is an admin but not an owner, display the warning dialog before publishing
@@ -430,22 +562,40 @@ async function publish() {
     }
 
     showPublishChecklistDialog.value = false;
+    showReleaseNotesDialogVisible.value = false;
     showPublishWarningDialog.value = false;
 
     isPublishing.value = true;
     try {
-      const { version } = await dandiRest.publish(currentDandiset.value.dandiset.identifier);
+      const { version } = await dandiRest.publish(
+        currentDandiset.value.dandiset.identifier,
+        releaseNotes.value || undefined,
+      );
       newlyPublishedVersion.value = version;
+      releaseNotes.value = ''; // Clear release notes after successful publish
     } catch (e) {
-      // A 423: Locked error means that the dandiset is currently undergoing publishing.
-      // If that happens, display an error.
+      // A 423: Locked error means that the dandiset is currently undergoing publishing, so
+      // keep waiting for that publish to complete.
       if (axios.isAxiosError(e) && e.response?.status === 423) {
-        alreadyBeingPublishedError.value = true;
+        publishError.value = 'This dandiset is already being published. Please wait for publishing to complete.';
+        return;
+      }
+
+      isPublishing.value = false;
+      // Any other rejection (e.g. a 409 if the dandiset contains zarr archives which haven't
+      // finished ingesting) is explained by the message the server responds with.
+      if (axios.isAxiosError(e) && typeof e.response?.data === 'string' && e.response.status < 500) {
+        publishError.value = e.response.data;
       } else {
         throw e;
       }
     }
   }
+}
+
+function showVersionReleaseNotes(version: Version) {
+  selectedVersionForNotes.value = version;
+  showReleaseNotesViewDialog.value = true;
 }
 
 function navigateToPublishedVersion() {

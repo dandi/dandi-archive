@@ -13,7 +13,6 @@ from django.db import models
 from django.db.models.query_utils import Q
 from django_extensions.db.models import TimeStampedModel
 
-from dandiapi.api.asset_paths import get_root_paths
 from dandiapi.api.models.metadata import PublishableMetadataMixin
 
 from .dandiset import Dandiset
@@ -46,6 +45,13 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
         validators=[RegexValidator(f'^{VERSION_REGEX}$')],
     )
     doi = models.CharField(max_length=64, null=True, default=None, blank=True)  # noqa: DJ001
+    release_notes = models.CharField(
+        max_length=5000,
+        default='',
+        blank=True,
+        help_text='The most recent release notes used for publishing.',
+    )
+
     """Track the validation status of this version, without considering assets"""
     status = models.CharField(
         max_length=10,
@@ -53,6 +59,12 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
         choices=Status.choices,
     )
     validation_errors = models.JSONField(default=list, blank=True, null=True)
+
+    # The number of assets in this version, and their total size. These are only ever modified by
+    # the asset path operations in `dandiapi.api.asset_paths`, which increment and decrement them
+    # in the database as assets are added and removed. They must never be assigned directly.
+    asset_count = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
+    size = models.PositiveBigIntegerField(default=0, db_default=0, editable=False)
 
     class Meta:
         ordering = ['version']
@@ -67,17 +79,6 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
             HashIndex(fields=['metadata']),
             HashIndex(fields=['name']),
         ]
-
-    @property
-    def asset_count(self):
-        return get_root_paths(self).aggregate(nfiles=models.Sum('aggregate_files'))['nfiles'] or 0
-
-    @property
-    def size(self):
-        return (
-            get_root_paths(self).aggregate(total_size=models.Sum('aggregate_size'))['total_size']
-            or 0
-        )
 
     @property
     def active_uploads(self):
@@ -190,6 +191,7 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
             'datePublished',
             'publishedBy',
             'manifestLocation',
+            'releaseNotes',
         ]
         stripped = {key: metadata[key] for key in metadata if key not in computed_fields}
 
@@ -267,6 +269,20 @@ class Version(PublishableMetadataMixin, TimeStampedModel):
 
     def save(self, *args, **kwargs):
         self.metadata = self._populate_metadata()
+
+        # The aggregate fields should only ever be modified via UPDATEs. Never write them when
+        # saving an existing version, even if they're explicitly requested, so that saving can't
+        # overwrite them with stale values.
+        if not self._state.adding:
+            update_fields = kwargs.get('update_fields')
+            if update_fields is None:
+                update_fields = [
+                    field.name for field in self._meta.concrete_fields if not field.primary_key
+                ]
+            kwargs['update_fields'] = [
+                field for field in update_fields if field not in ['size', 'asset_count']
+            ]
+
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
