@@ -26,9 +26,10 @@ class AuditRecord(models.Model):
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
     dandiset_id = models.IntegerField()
 
-    # GitHub enforces a 39 character limit on usernames (see, e.g.,
-    # https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/username-considerations-for-external-authentication).
-    username = models.CharField(max_length=39)
+    # This stores `User.username`, which holds the user's email address (not
+    # their GitHub login), so it matches the 150 character limit of Django's
+    # `User.username` field rather than GitHub's 39 character login limit.
+    username = models.CharField(max_length=150)
 
     # According to RFC 5321 (https://www.rfc-editor.org/rfc/rfc5321.txt),
     # section 4.5.3.1.3, an email address "path" is limited to 256 octets,
