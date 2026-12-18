@@ -118,7 +118,7 @@
               No contact information
             </template>
             <template v-else>
-              Contact <strong>{{ currentDandiset.contact_person }}</strong>
+              Contact <strong>{{ contactPersonName }}</strong>
             </template>
           </span>
         </v-col>
@@ -290,6 +290,7 @@ import DOMPurify from 'dompurify';
 import { useDisplay } from 'vuetify';
 
 import { useDandisetStore } from '@/stores/dandiset';
+import { formatContributorName } from '@/utils/contributors';
 import { getDoiMetadata } from '@/utils/doi';
 import { getExampleNotebooks } from '@/utils/notebooks';
 import type { DandisetNotebooks } from '@/utils/notebooks';
@@ -366,6 +367,13 @@ const htmlDescription: ComputedRef<string> = computed(
   () => DOMPurify.sanitize(marked.parse(description.value) as string),
 );
 const meta = computed(() => currentDandiset.value?.metadata);
+
+// `formatContributorName` needs the contributor, but `contact_person` is only a name.
+const contactPersonName = computed(() => {
+  const name = currentDandiset.value?.contact_person ?? '';
+  const contributor = meta.value?.contributor?.find((c) => c.name === name);
+  return contributor ? formatContributorName(contributor) : name;
+});
 
 const accessInformation: ComputedRef<AccessInformation|undefined> = computed(
   () => meta.value?.access,
