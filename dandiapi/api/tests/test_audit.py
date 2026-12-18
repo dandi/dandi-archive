@@ -77,6 +77,20 @@ def test_audit_create_dandiset(api_client):
     assert rec.details['metadata']['name'] == name
 
 
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_audit_create_dandiset_long_username(api_client):
+    """Test that a username (email) longer than a GitHub login can be audited."""
+    email = f'{"a" * 60}@example.com'
+    user = UserFactory.create(email=email)
+    assert len(user.username) > 39
+
+    dandiset = create_dandiset(api_client, user=user, embargoed=True)
+
+    rec = get_latest_audit_record(dandiset=dandiset, record_type='create_dandiset')
+    verify_model_properties(rec, user)
+
+
 @pytest.mark.django_db
 def test_audit_change_owners(api_client):
     """Test the change_owners audit record."""
