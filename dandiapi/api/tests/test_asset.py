@@ -1308,7 +1308,7 @@ def test_asset_rest_update(api_client, asset, asset_blob):
     draft_version = DraftVersionFactory.create(dandiset__owners=[user])
     api_client.force_authenticate(user=user)
     draft_version.assets.add(asset)
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     old_path = asset.path
     new_path = 'test/asset/rest/update.txt'
@@ -1368,7 +1368,7 @@ def test_asset_rest_update_embargo(api_client, asset, embargoed_asset_blob):
     )
     api_client.force_authenticate(user=user)
     draft_version.assets.add(asset)
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     new_path = 'test/asset/rest/update.txt'
     new_metadata = {
@@ -1453,7 +1453,7 @@ def test_asset_rest_update_zarr(
     zarr_archive = ZarrArchiveFactory.create(dandiset=draft_version.dandiset)
     asset = draft_asset_factory(blob=None, zarr=zarr_archive)
     draft_version.assets.add(asset)
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     # Upload file and perform ingest
     zarr_file_factory(zarr_archive=zarr_archive)
@@ -1502,6 +1502,34 @@ def test_asset_rest_update_zarr(
 
     # Updating an Asset should trigger a revalidation
     assert draft_version.status == Version.Status.PENDING
+
+
+@pytest.mark.django_db
+def test_asset_rest_update_zarr_wrong_dandiset(api_client, draft_asset_factory):
+    user = UserFactory.create()
+    draft_version = DraftVersionFactory.create(dandiset__owners=[user])
+    api_client.force_authenticate(user=user)
+    asset = draft_asset_factory()
+    draft_version.assets.add(asset)
+    add_asset_paths(assets=asset, version=draft_version)
+
+    # A zarr archive belonging to some other dandiset
+    zarr_archive = ZarrArchiveFactory.create(dandiset=DandisetFactory.create())
+
+    resp = api_client.put(
+        f'/api/dandisets/{draft_version.dandiset.identifier}/'
+        f'versions/{draft_version.version}/assets/{asset.asset_id}/',
+        {
+            'metadata': {'encodingFormat': 'application/x-zarr', 'path': asset.path},
+            'zarr_id': zarr_archive.zarr_id,
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json() == 'The zarr archive belongs to a different dandiset'
+
+    # The original asset should be untouched, and the zarr not added to the version
+    assert list(draft_version.assets.all()) == [asset]
+    assert not Asset.objects.filter(zarr=zarr_archive).exists()
 
 
 @pytest.mark.django_db
@@ -1640,7 +1668,7 @@ def test_asset_rest_delete_zarr(
     draft_version.assets.add(asset)
 
     # Add paths
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     # Upload zarr file and perform ingest
     zarr_file_factory(zarr_archive=zarr_archive)

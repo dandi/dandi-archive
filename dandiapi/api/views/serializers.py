@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -15,8 +14,21 @@ from rest_framework.validators import ValidationError
 from dandiapi.api.models import Asset, AssetBlob, AssetPath, Dandiset, Upload, Version
 from dandiapi.search.models import AssetSearch
 
+# The maximum number of assets that may be deleted in a single bulk delete request
+MAX_BULK_DELETE_ASSETS = 1000
+
 if TYPE_CHECKING:
     from collections import OrderedDict
+    from datetime import date
+    from uuid import UUID
+
+
+def _add_years(d: date, years: int) -> date:
+    """Add calendar years to a date, mapping Feb 29 to Feb 28 in non-leap years."""
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:
+        return d.replace(year=d.year + years, day=28)
 
 
 def extract_contact_person(version: Version) -> str:
@@ -103,9 +115,7 @@ class CreateDandisetQueryParameterSerializer(serializers.Serializer):
     embargo = serializers.BooleanField(required=False, default=False)
     funding_source = serializers.CharField(required=False, allow_blank=True)
     award_number = serializers.CharField(required=False, allow_blank=True)
-    embargo_end_date = serializers.DateField(
-        default=lambda: timezone.now().date() + timedelta(days=365 * 2)
-    )
+    embargo_end_date = serializers.DateField(default=lambda: _add_years(timezone.now().date(), 2))
 
     def validate(self, data: dict[str, Any]) -> dict[str, Any]:
         """
@@ -145,9 +155,9 @@ class CreateDandisetQueryParameterSerializer(serializers.Serializer):
         # If the dandiset has no funding source, the embargo end date must be within 2 years.
         # Otherwise, it must be within 5 years.
         if funding_source is None:
-            max_end_date = timezone.now().date() + timedelta(days=365 * 2)
+            max_end_date = _add_years(timezone.now().date(), 2)
         else:
-            max_end_date = timezone.now().date() + timedelta(days=365 * 5)
+            max_end_date = _add_years(timezone.now().date(), 5)
 
         if embargo_end_date > max_end_date:
             raise ValidationError('Invalid embargo end date')
@@ -224,10 +234,6 @@ class DandisetVersionSerializer(serializers.ModelSerializer):
             'modified',
         ]
         read_only_fields = ['created']
-
-    # Override the model methods with fields populated from a query
-    asset_count = serializers.IntegerField(source='num_assets')
-    size = serializers.IntegerField(source='total_size')
 
 
 class DandisetListSerializer(DandisetSerializer):
@@ -507,6 +513,18 @@ class AssetListSerializer(serializers.Serializer):
     glob = serializers.CharField(required=False)
     metadata = serializers.BooleanField(required=False, default=False)
     zarr = serializers.BooleanField(required=False, default=False)
+
+
+class AssetBulkDeleteRequestSerializer(serializers.Serializer):
+    # Cap the number of assets in a single request, so that a single request (and the
+    # transaction it runs in) can't grow without bound.
+    asset_ids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False, max_length=MAX_BULK_DELETE_ASSETS
+    )
+
+    # Ensure no duplicate asset IDs
+    def validate_asset_ids(self, value: list[UUID]) -> list[UUID]:
+        return list(set(value))
 
 
 class AssetPathsQueryParameterSerializer(serializers.Serializer):

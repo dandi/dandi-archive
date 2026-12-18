@@ -9,6 +9,7 @@ from dandischema.consts import DANDI_SCHEMA_VERSION
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.utils import timezone
+from freezegun import freeze_time
 import pytest
 
 from dandiapi.api.asset_paths import add_asset_paths, add_version_asset_paths
@@ -932,6 +933,42 @@ def test_dandiset_rest_create_embargoed_embargo_end_date(api_client: APIClient):
 
 
 @pytest.mark.django_db
+@freeze_time('2026-11-09')
+@pytest.mark.parametrize(
+    ('award', 'end_date', 'status_code'),
+    [
+        # Two calendar years ahead spans Feb 29, 2028 (731 days)
+        (False, '2028-11-09', 200),
+        (False, '2028-11-10', 400),
+        # Five calendar years ahead also spans Feb 29, 2028 (1826 days)
+        (True, '2031-11-09', 200),
+        (True, '2031-11-10', 400),
+    ],
+)
+def test_dandiset_rest_create_embargoed_embargo_end_date_calendar_years(
+    api_client: APIClient, *, award: bool, end_date: str, status_code: int
+):
+    user = UserFactory.create()
+    api_client.force_authenticate(user=user)
+
+    params = {'embargo': 'true', 'embargo_end_date': end_date}
+    if award:
+        params |= {'funding_source': 'NIH', 'award_number': '123'}
+    response = api_client.post(
+        f'/api/dandisets/?{urlencode(params)}',
+        {
+            'name': 'Test',
+            'metadata': {
+                'name': 'Test',
+                'description': 'Test embargoed dandiset',
+                'license': [get_first_allowed_license()],
+            },
+        },
+    )
+    assert response.status_code == status_code, response.data
+
+
+@pytest.mark.django_db
 def test_dandiset_rest_create_embargoed_embargo_end_date_default(api_client: APIClient):
     user = UserFactory.create()
     api_client.force_authenticate(user=user)
@@ -1022,7 +1059,7 @@ def test_dandiset_rest_delete_with_zarrs(
     asset = draft_asset_factory(blob=None, zarr=zarr)
 
     # Add paths
-    add_asset_paths(asset=asset, version=draft_version)
+    add_asset_paths(assets=asset, version=draft_version)
 
     # Delete
     response = api_client.delete(f'/api/dandisets/{draft_version.dandiset.identifier}/')
@@ -1563,7 +1600,7 @@ def test_dandiset_list_order_size(api_client, asset_factory):
     # Create root asset path for each dandiset in varying size
     for i, ds in enumerate(dandisets):
         asset = asset_factory(blob__size=100 * i)
-        add_asset_paths(asset=asset, version=ds.draft_version)
+        add_asset_paths(assets=asset, version=ds.draft_version)
 
     # List dandisets by size
     response = api_client.get('/api/dandisets/', {'ordering': 'size'})

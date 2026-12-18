@@ -8,8 +8,8 @@ from dandischema.conf import get_instance_config
 from django.contrib.auth.models import User
 from django.contrib.postgres.lookups import Unaccent
 from django.db import transaction
-from django.db.models import Count, Max, OuterRef, QuerySet, Subquery, Sum, TextField
-from django.db.models.functions import Cast, Coalesce
+from django.db.models import Count, Max, OuterRef, QuerySet, Subquery, TextField
+from django.db.models.functions import Cast
 from django.db.models.query_utils import Q
 from django.http import Http404
 from drf_yasg.utils import no_body, swagger_auto_schema
@@ -22,10 +22,8 @@ from rest_framework.serializers import ValidationError
 from rest_framework.settings import api_settings as drf_settings
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
-from dandiapi.api.asset_paths import get_root_paths_many
 from dandiapi.api.mail import send_ownership_change_emails
 from dandiapi.api.models import Dandiset, Version
-from dandiapi.api.models.asset_paths import AssetPath
 from dandiapi.api.models.dandiset import DandisetStar
 from dandiapi.api.services import audit
 from dandiapi.api.services.dandiset import (
@@ -113,19 +111,9 @@ class DandisetOrderingFilter(filters.OrderingFilter):
             latest_version = Version.objects.filter(dandiset=OuterRef('pk')).order_by('-created')[
                 :1
             ]
-            queryset = queryset.annotate(
-                size=Subquery(
-                    latest_version.annotate(
-                        size=Coalesce(
-                            Sum(
-                                'asset_paths__aggregate_size',
-                                filter=~Q(asset_paths__path__contains='/'),
-                            ),
-                            0,
-                        )
-                    ).values('size')
-                )
-            ).order_by(ordering)
+            queryset = queryset.annotate(size=Subquery(latest_version.values('size'))).order_by(
+                ordering
+            )
         elif ordering.endswith('stars'):
             prefix = '-' if ordering.startswith('-') else ''
             queryset = queryset.annotate(stars_count=Count('stars')).order_by(
@@ -220,26 +208,13 @@ class DandisetViewSet(ReadOnlyModelViewSet):
                 version_count__gt=1
             )
         if not show_empty:
-            # Get the most recent version of every dandiset in the queryset
-            most_recent_versions = (
-                Version.objects.filter(dandiset__in=queryset)
-                .order_by('dandiset_id', '-created')
-                .distinct('dandiset_id')
-            )
-
-            # Use asset paths to determine which of these most recent versions are empty. This is
-            # done by simply querying the table for any asset paths from any of the most recent
-            # versions, and returning back the list of version IDs. This may seem like it
-            # accomplishes nothing, but since asset paths only exist when assets on a version exist,
-            # it filters out versions which have no assets (those that are empty).
-            nonempty_version_ids = (
-                AssetPath.objects.filter(version__in=most_recent_versions)
-                .order_by()
-                .distinct('version_id')
-                .values_list('version_id', flat=True)
-            )
-
-            queryset = queryset.filter(versions__in=nonempty_version_ids)
+            # Only include dandisets whose most recent version contains any assets
+            most_recent_version = Version.objects.filter(dandiset=OuterRef('pk')).order_by(
+                '-created'
+            )[:1]
+            queryset = queryset.alias(
+                most_recent_asset_count=Subquery(most_recent_version.values('asset_count'))
+            ).filter(most_recent_asset_count__gt=0)
         if not show_embargoed:
             queryset = queryset.filter(embargo_status='OPEN')
         if filter_starred:
@@ -318,30 +293,12 @@ class DandisetViewSet(ReadOnlyModelViewSet):
             .order_by('-version', '-modified')
         )
 
-        # This query sums the size and file count for root paths, and groups by the version_id,
-        # ensuring that the queryset is unique w.r.t the version_id. For some reason, the
-        # `order_by` clause is necessary to ensure this grouping
-        version_stats = {
-            entry['version_id']: entry
-            for entry in get_root_paths_many(versions=relevant_versions)
-            .values('version_id')
-            .annotate(total_size=Sum('aggregate_size'), num_assets=Sum('aggregate_files'))
-            .order_by()
-        }
-
-        def annotate_version(version: Version):
-            """Annotate a version with its aggregate stats."""
-            stats = version_stats.get(version.id, {'total_size': 0, 'num_assets': 0})
-            version.total_size = stats['total_size']
-            version.num_assets = stats['num_assets']
-
         # Create a map from dandiset IDs to their draft and published versions
         dandisets_to_versions = {}
 
-        # Annotate and store all draft versions
+        # Store all draft versions
         drafts = relevant_versions.filter(version='draft')
         for version in drafts:
-            annotate_version(version)
             dandisets_to_versions[version.dandiset_id] = {
                 'published': None,
                 'draft': version,
@@ -358,7 +315,6 @@ class DandisetViewSet(ReadOnlyModelViewSet):
             )
         )
         for version in latest_published:
-            annotate_version(version)
             dandisets_to_versions[version.dandiset_id]['published'] = version
 
         return dandisets_to_versions

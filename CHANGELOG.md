@@ -1,3 +1,203 @@
+# v1.3.3 (Mon Dec 14 2026)
+
+#### 🐛 Bug Fix
+
+- Store asset count and size totals on versions directly [#3076](https://github.com/dandi/dandi-archive/pull/3076) ([@jjnesbitt](https://github.com/jjnesbitt))
+
+#### Authors: 1
+
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+
+---
+
+# v1.3.2 (Mon Dec 14 2026)
+
+#### 🐛 Bug Fix
+
+- Set a database statement timeout for web requests [#3090](https://github.com/dandi/dandi-archive/pull/3090) ([@jjnesbitt](https://github.com/jjnesbitt))
+- Color the switches on the `Create Dandiset` page when they're on [#3091](https://github.com/dandi/dandi-archive/pull/3091) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+
+#### Authors: 3
+
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
+# v1.3.1 (Thu Dec 10 2026)
+
+:tada: This release contains work from new contributors! :tada:
+
+Thanks for all your work!
+
+:heart: Qing Shi ([@aliceshi0804](https://github.com/aliceshi0804))
+
+:heart: Yaroslav Halchenko (AI-driven) ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+#### 🐛 Bug Fix
+
+- Add middleware to block requests by user agent [#3089](https://github.com/dandi/dandi-archive/pull/3089) ([@jjnesbitt](https://github.com/jjnesbitt))
+- Keep the file browser's page counter readable on phones [#3052](https://github.com/dandi/dandi-archive/pull/3052) ([@bendichter](https://github.com/bendichter) [@naglepuff](https://github.com/naglepuff))
+- Keep the logged-in header in one row on phones [#3053](https://github.com/dandi/dandi-archive/pull/3053) ([@bendichter](https://github.com/bendichter))
+- Use the schema's titles for Assets Summary labels [#3044](https://github.com/dandi/dandi-archive/pull/3044) ([@bendichter](https://github.com/bendichter))
+- Stack footer columns on phones [#3034](https://github.com/dandi/dandi-archive/pull/3034) ([@bendichter](https://github.com/bendichter))
+- Show every search result's stats on phones [#3054](https://github.com/dandi/dandi-archive/pull/3054) ([@bendichter](https://github.com/bendichter))
+- Remove horizontal scroll on Dandiset pages on phones [#3033](https://github.com/dandi/dandi-archive/pull/3033) ([@bendichter](https://github.com/bendichter))
+- Remove horizontal scroll on the home page [#3055](https://github.com/dandi/dandi-archive/pull/3055) ([@bendichter](https://github.com/bendichter))
+- Give the home stats link and file browser breadcrumb the site's colors [#3062](https://github.com/dandi/dandi-archive/pull/3062) ([@bendichter](https://github.com/bendichter) [@naglepuff](https://github.com/naglepuff))
+- Wrap long file names in the file browser [#3061](https://github.com/dandi/dandi-archive/pull/3061) ([@bendichter](https://github.com/bendichter) [@waxlamp](https://github.com/waxlamp))
+- Keep Assets Summary link buttons beside their item [#3045](https://github.com/dandi/dandi-archive/pull/3045) ([@bendichter](https://github.com/bendichter))
+- Fix contributor chip spacing on Dandiset pages [#2977](https://github.com/dandi/dandi-archive/pull/2977) ([@aliceshi0804](https://github.com/aliceshi0804) [@jjnesbitt](https://github.com/jjnesbitt))
+- Drop the leading dash from funding award numbers [#3043](https://github.com/dandi/dandi-archive/pull/3043) ([@bendichter](https://github.com/bendichter))
+- Fix broken logo in README and account pages [#3086](https://github.com/dandi/dandi-archive/pull/3086) ([@yarikoptic](https://github.com/yarikoptic) [@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+#### Authors: 7
+
+- Ben Dichter ([@bendichter](https://github.com/bendichter))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Michael Nagler ([@naglepuff](https://github.com/naglepuff))
+- Qing Shi ([@aliceshi0804](https://github.com/aliceshi0804))
+- Roni Choudhury ([@waxlamp](https://github.com/waxlamp))
+- Yaroslav Halchenko ([@yarikoptic](https://github.com/yarikoptic))
+- Yaroslav Halchenko (AI-driven) ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+---
+
+# v1.3.0 (Tue Dec 08 2026)
+
+#### 🚀 Enhancement
+
+- Track zarr upload URLS [#3018](https://github.com/dandi/dandi-archive/pull/3018) ([@jjnesbitt](https://github.com/jjnesbitt) [@naglepuff](https://github.com/naglepuff))
+
+#### 🐛 Bug Fix
+
+- Add Zenodo DOI badge to README [#3082](https://github.com/dandi/dandi-archive/pull/3082) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+- Add tiles for DANDI's companion apps to the home page [#3069](https://github.com/dandi/dandi-archive/pull/3069) ([@bendichter](https://github.com/bendichter))
+
+#### Authors: 5
+
+- Ben Dichter ([@bendichter](https://github.com/bendichter))
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+- Michael Nagler ([@naglepuff](https://github.com/naglepuff))
+
+---
+
+# v1.2.6 (Mon Nov 30 2026)
+
+#### 🐛 Bug Fix
+
+- Account for leap years in embargo end date validation [#3013](https://github.com/dandi/dandi-archive/pull/3013) ([@jjnesbitt](https://github.com/jjnesbitt))
+
+#### Authors: 1
+
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+
+---
+
+# v1.2.5 (Tue Nov 17 2026)
+
+#### 🐛 Bug Fix
+
+- Show `Copied!` feedback for 2 seconds after clicking the Dandiset DOI and ID copy buttons [#3012](https://github.com/dandi/dandi-archive/pull/3012) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+
+#### Authors: 2
+
+- Claude ([@claude](https://github.com/claude))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
+# v1.2.4 (Tue Nov 17 2026)
+
+#### 🐛 Bug Fix
+
+- Keep user menu open after copying the API key [#3001](https://github.com/dandi/dandi-archive/pull/3001) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+
+#### Authors: 2
+
+- Claude ([@claude](https://github.com/claude))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
+# v1.2.3 (Fri Nov 13 2026)
+
+#### 🐛 Bug Fix
+
+- Remove prev/next dandiset navigation from the landing page [#3021](https://github.com/dandi/dandi-archive/pull/3021) ([@claude](https://github.com/claude) [@CodyCBakerPhD](https://github.com/CodyCBakerPhD))
+- Keep listing query params out of Dandiset landing page URLs [#2971](https://github.com/dandi/dandi-archive/pull/2971) ([@claude](https://github.com/claude) [@CodyCBakerPhD](https://github.com/CodyCBakerPhD))
+
+#### 📝 Documentation
+
+- Vuetify skill: record the route-params caveat behind #3004 [#3015](https://github.com/dandi/dandi-archive/pull/3015) ([@claude](https://github.com/claude) [@CodyCBakerPhD](https://github.com/CodyCBakerPhD))
+
+#### Authors: 2
+
+- Claude ([@claude](https://github.com/claude))
+- Cody Baker ([@CodyCBakerPhD](https://github.com/CodyCBakerPhD))
+
+---
+
+# v1.2.2 (Wed Nov 11 2026)
+
+:tada: This release contains work from a new contributor! :tada:
+
+Thank you, AI-driven contributions from @yarikoptic ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate)), for all your work!
+
+#### 🐛 Bug Fix
+
+- End API session on web app logout (fixes silent re-login) [#3017](https://github.com/dandi/dandi-archive/pull/3017) ([@claude](https://github.com/claude) [@jjnesbitt](https://github.com/jjnesbitt) [@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+- Fix "Missing required param version" when going Back from the file browser to the landing page [#3008](https://github.com/dandi/dandi-archive/pull/3008) ([@claude](https://github.com/claude) [@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+- Add `stats.dandiarchive.org` link to External Resources menu [#3002](https://github.com/dandi/dandi-archive/pull/3002) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+- Keep the DOI chip from being squashed by long titles on the Dandiset landing page [#3009](https://github.com/dandi/dandi-archive/pull/3009) ([@claude](https://github.com/claude) [@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+
+#### Authors: 4
+
+- AI-driven contributions from @yarikoptic ([@yarikoptic-gitmate](https://github.com/yarikoptic-gitmate))
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
+# v1.2.1 (Fri Nov 06 2026)
+
+#### 🐛 Bug Fix
+
+- Add bulk asset deletion endpoint [#2920](https://github.com/dandi/dandi-archive/pull/2920) ([@jjnesbitt](https://github.com/jjnesbitt))
+- Fix `API Key` label in the user menu [#3007](https://github.com/dandi/dandi-archive/pull/3007) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+- Fix DOI copy button alignment [#3005](https://github.com/dandi/dandi-archive/pull/3005) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+- Show "Copied!" feedback after copying to clipboard [#2999](https://github.com/dandi/dandi-archive/pull/2999) ([@claude](https://github.com/claude) [@kabilar](https://github.com/kabilar))
+
+#### Authors: 3
+
+- Claude ([@claude](https://github.com/claude))
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+- Kabilar Gunalan ([@kabilar](https://github.com/kabilar))
+
+---
+
+# v1.2.0 (Mon Nov 02 2026)
+
+#### 🚀 Enhancement
+
+- fix: allow Googlebot to fetch schemas and stats [#2988](https://github.com/dandi/dandi-archive/pull/2988) (bdichter@Benjamins-Mac-mini.local [@bendichter](https://github.com/bendichter))
+
+#### 🐛 Bug Fix
+
+- Update DOI rewrite script to include more cases [#2975](https://github.com/dandi/dandi-archive/pull/2975) ([@jjnesbitt](https://github.com/jjnesbitt))
+
+#### Authors: 3
+
+- Ben Dichter ([@bendichter](https://github.com/bendichter))
+- Benjamin Dichter (bdichter@Benjamins-Mac-mini.local)
+- Jacob Nesbitt ([@jjnesbitt](https://github.com/jjnesbitt))
+
+---
+
 # v1.1.1 (Thu Oct 29 2026)
 
 :tada: This release contains work from a new contributor! :tada:
