@@ -300,7 +300,6 @@ const contributors = computed(
     (contributor) => !!(contributor.includeInCitation),
   ),
 );
-
 const fundingInformation = computed(
   () => props.meta.contributor?.filter(
     (contributor) => !!(contributor.schemaKey === 'Organization')

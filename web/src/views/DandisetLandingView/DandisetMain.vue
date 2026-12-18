@@ -368,8 +368,7 @@ const htmlDescription: ComputedRef<string> = computed(
 );
 const meta = computed(() => currentDandiset.value?.metadata);
 
-// `contact_person` is a bare name string, so look up the matching contributor to
-// know whether it's a Person (stored as `Last, First`) or an Organization.
+// `formatContributorName` needs the contributor, but `contact_person` is only a name.
 const contactPersonName = computed(() => {
   const name = currentDandiset.value?.contact_person ?? '';
   const contributor = meta.value?.contributor?.find((c) => c.name === name);
