@@ -14,7 +14,7 @@ The worker that runs the validators, and how it is set up, are described in [Tru
 - [Validator versions](#validator-versions)
 - [Proposed solution](#proposed-solution)
   - [dandi-schema](#dandi-schema)
-    - [Alternative: a validation record path](#alternative-a-validation-record-path)
+    - [Earlier strategies](#earlier-strategies)
   - [dandi-archive](#dandi-archive)
     - [Content fingerprint](#content-fingerprint)
     - [Required versions](#required-versions)
@@ -92,19 +92,24 @@ VALIDATOR_CODES = {
 
 ## dandi-schema
 
-Two strategies for the schema change are open, and the team needs to choose one (see [Alternative: a validation record path](#alternative-a-validation-record-path)). The rest of this document describes the first, which is the current proposal.
+Add a generic `AnnotationRecord` model, a `ValidationRecord` kind of it, and one read-only `Dandiset` field that lists such records, all set only by the archive. This is proposed in [dandi/dandi-schema#465](https://github.com/dandi/dandi-schema/pull/465), which is not merged yet. It replaces two earlier strategies (see [Earlier strategies](#earlier-strategies)).
 
-Add a `ValidatorVersions` model and three read-only fields to `Dandiset`, all set only by the archive ([dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455)):
+- **`annotationRecords`:** a list of the records the archive made of the version. Every record is a kind of `AnnotationRecord`, so later kinds of record can join the list without new `Dandiset` fields. The archive adds one `ValidationRecord` to it. That record also acts as the switch for the publication rule below: the archive adds none unless gating is on, so the rule changes nothing for other archive instances or for already-published metadata.
+- **`ValidationRecord.validatorVersions`:** the exact validator versions whose validation of the version's contents decides whether it can be published (the draft's [required versions](#required-versions)).
+- **`ValidationRecord.validationSummary`:** the number of results of each severity that the validation with exactly those versions found for the version's current contents, as a map with the keys `ERROR`, `WARNING` and `INFO`. It is empty until that validation has completed.
 
-- **`validationRequiredVersions`:** the exact validator versions whose validation of the version's contents decides whether it can be published. It also acts as the switch for the rules below: the archive leaves it unset unless gating is on, so they change nothing for other archive instances or for already-published metadata.
-- **`contentValidationCompleted`:** whether a validation record with exactly those versions has completed for the version's current contents.
-- **`contentValidationPassed`:** whether that completed validation record found no `ERROR` or `CRITICAL` results.
+Throughout these documents, "record" alone still means the full output of a run in the bucket (see [Record storage](#record-storage)). The entry in the metadata is always written `ValidationRecord`.
 
-`ValidatorVersions` has one required field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. A set of required versions therefore always names all six, and nothing else:
+`ValidatorVersions` has one required field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. These are the six packages of the version code, which the dandi-validations project also uses to tag its images. A set of required versions therefore always names all six, and nothing else:
 
 - **Plain releases only.** Each version must match `MAJOR.MINOR.PATCH`, reusing dandischema's `VERSION_NUM_PATTERN` (`\d+\.\d+\.\d+`), so pre-release, post-release and local versions are rejected (see [Validator versions](#validator-versions)).
 - **No unknown validators.** Any other key is a validation error rather than being dropped, and the JSON schema sets `additionalProperties` to `false`.
-- **String form.** `str()` of a `ValidatorVersions` lists its versions as `name==version` pairs, which the publication error below uses.
+- **String form.** `str()` of a `ValidatorVersions` lists its versions as `name==version` pairs, which the publication errors below use.
+
+`validationSummary` is either empty or complete:
+
+- **Three severities.** Its only keys are `ERROR`, `WARNING` and `INFO`, and each count is a non-negative integer. `CRITICAL` is left out: dandi-cli gives that severity to no result (see [Validation results](#validation-results)). `HINT` results are not counted here either. They stay in the full record and in the archive's summary table.
+- **All or none.** A summary that is not empty must count all three severities. A completed validation that found nothing is therefore `{"ERROR": 0, "WARNING": 0, "INFO": 0}`, which differs from the empty summary of a validation that has not completed.
 
 <details>
 <summary>Implementation</summary>
@@ -175,51 +180,106 @@ class ValidatorVersions(DandiBaseModel):
         return versions
 
 
+class ValidationSeverity(Enum):
+    """Severities of validation results counted in a validation summary"""
+
+    #: Data is invalid
+    ERROR = "ERROR"
+
+    #: Data is not recognized as valid
+    WARNING = "WARNING"
+
+    #: Not an indication of a problem
+    INFO = "INFO"
+
+
+class AnnotationRecord(DandiBaseModel):
+    """Record of an annotation that the archive makes of a Dandiset
+
+    Base of the specific kinds of record, such as `ValidationRecord`.
+    """
+
+    schemaKey: Literal["AnnotationRecord"] = Field(
+        "AnnotationRecord", validate_default=True, json_schema_extra={"readOnly": True}
+    )
+
+    _ldmeta = {
+        "rdfs:subClassOf": ["prov:Entity"],
+        "nskey": DANDI_NSKEY,
+    }
+
+
+class ValidationRecord(AnnotationRecord):
+    """Record of a validation of a Dandiset's contents with exact validator versions"""
+
+    validatorVersions: ValidatorVersions = Field(
+        title="Validator versions",
+        description="Exact versions of the validators that the validation must use.",
+        json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
+    )
+    validationSummary: Dict[ValidationSeverity, Annotated[int, Field(ge=0)]] = Field(
+        default_factory=dict,
+        title="Validation summary",
+        description="Number of results of each severity (ERROR, WARNING and INFO) that "
+        "the validation with validatorVersions found. Empty until that validation has "
+        "completed.",
+        json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
+    )
+    schemaKey: Literal["ValidationRecord"] = Field(  # type: ignore[assignment]
+        "ValidationRecord", validate_default=True, json_schema_extra={"readOnly": True}
+    )
+
+    @field_validator("validationSummary")
+    @classmethod
+    def check_validation_summary(
+        cls, v: Dict[ValidationSeverity, int]
+    ) -> Dict[ValidationSeverity, int]:
+        """Require a count for every severity, unless the summary is empty.
+
+        A completed validation that found nothing then differs from one that
+        has not completed.
+        """
+        missing = [
+            severity.value for severity in ValidationSeverity if severity not in v
+        ]
+        if v and missing:
+            raise ValueError(
+                f"validationSummary must be empty or count every severity; "
+                f"missing: {', '.join(missing)}"
+            )
+        return v
+
+
 class Dandiset(CommonModel):
     ...
-    # Set at time of Dandiset creation; draft versions updated periodically across the archive
-    validationRequiredVersions: Optional[ValidatorVersions] = Field(
+    # Set by the archive
+    annotationRecords: Optional[List[ValidationRecord]] = Field(
         None,
-        title="Validator versions required for content validation",
-        description="Exact validator versions whose validation of this version's contents "
-        "determines whether it can be published. Unset if content validation is not required.",
-        json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
-    )
-    contentValidationCompleted: bool = Field(
-        False,
-        title="Content validation completed",
-        description="Whether a validation record for this version's contents with exactly "
-        "validationRequiredVersions has completed.",
-        json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
-    )
-    contentValidationPassed: bool = Field(
-        False,
-        title="Content validation passed",
-        description="Whether the completed validation record for this version's contents "
-        "found no errors.",
+        title="Annotation records",
+        description="Records of the annotations that the archive made of this version. "
+        "A validation record whose validationSummary is empty or counts an ERROR "
+        "blocks publication.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
 ```
 
-The booleans default to `false` instead of being required with no default, which would make every existing draft and published record invalid, and break every `Dandiset(...)` call in the archive and dandi-cli.
+`annotationRecords` is optional and unset by default, so existing draft and published records stay valid, as does every `Dandiset(...)` call in the archive and dandi-cli. The list holds only `ValidationRecord` entries for now, and its item type widens as other kinds of record are added.
 
 </details>
 
-The booleans are never `null`, and together they have three states:
+A `ValidationRecord` has three states:
 
-| `contentValidationCompleted` | `contentValidationPassed` | Meaning |
-|---|---|---|
-| `false` | `false` | Not completed: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
-| `true` | `false` | Failed: the record has at least one `ERROR` or `CRITICAL` result. |
-| `true` | `true` | Passed. |
+| `validationSummary` | Meaning |
+|---|---|
+| `{}` | Not completed: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
+| `ERROR` above 0 | Failed: the record has at least one `ERROR` result. |
+| `ERROR` equal to 0 | Passed, whatever the `WARNING` and `INFO` counts. |
 
-A new `check_content_validation` validator rejects the fourth combination (passed but not completed), and a completed validation without `validationRequiredVersions`.
+Extend `Dandiset.check_publication_status` so that a published Dandiset is rejected if it has a `ValidationRecord` whose `validationSummary` is empty or counts an `ERROR`. The error is reported against `annotationRecords`, and names the required versions, for example:
 
-Extend `Dandiset.check_publication_status` so that a published Dandiset with `validationRequiredVersions` set must have both booleans `true`. The error is reported against the boolean that is `false`, and names the required versions, for example:
+> validationSummary counts 2 ERROR: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bidsValidatorDeno==2.1.0 found errors, and it must pass before publishing
 
-> contentValidationPassed is false: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bidsValidatorDeno==2.1.0 found errors, and it must pass before publishing
-
-When `contentValidationCompleted` is `false`, the error is reported against it instead, and says that content validation "has not completed for the current files".
+When the summary is empty, the error starts with "validationSummary is empty" instead, and says that content validation "has not completed for the current files".
 
 <details>
 <summary>Implementation</summary>
@@ -227,55 +287,43 @@ When `contentValidationCompleted` is `false`, the error is reported against it i
 Inside the branch for published Dandisets (the one where `datePublished` is set):
 
 ```python
-requires_validation = self.validationRequiredVersions is not None
-if requires_validation and not self.contentValidationCompleted:
-    err(
-        "contentValidationCompleted",
-        f"contentValidationCompleted is false: content validation with "
-        f"{self.validationRequiredVersions} has not completed for the "
-        f"current files, and it must pass before publishing",
-    )
-elif requires_validation and not self.contentValidationPassed:
-    err(
-        "contentValidationPassed",
-        f"contentValidationPassed is false: content validation with "
-        f"{self.validationRequiredVersions} found errors, and it must "
-        f"pass before publishing",
-    )
+for record in self.annotationRecords or []:
+    if not record.validationSummary:
+        err(
+            "annotationRecords",
+            f"validationSummary is empty: content validation with "
+            f"{record.validatorVersions} has not completed for the "
+            f"current files, and it must pass before publishing",
+        )
+    elif record.validationSummary[ValidationSeverity.ERROR]:
+        err(
+            "annotationRecords",
+            f"validationSummary counts "
+            f"{record.validationSummary[ValidationSeverity.ERROR]} ERROR: "
+            f"content validation with {record.validatorVersions} found "
+            f"errors, and it must pass before publishing",
+        )
 ```
 
-The `elif` relies on `check_content_validation`: a validation that passed has always completed. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
+Indexing `ValidationSeverity.ERROR` is safe because a summary that is not empty counts every severity. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
 
 </details>
 
-The fields go into schema version 0.8.1 (`DANDI_SCHEMA_VERSION`), which is not released yet, so they need no version bump of their own.
+The field goes into schema version 0.8.1 (`DANDI_SCHEMA_VERSION`), which is not released yet, so it needs no version bump of its own.
 
 <details>
 <summary>Implementation</summary>
 
-`migrate()` drops the three fields when downgrading below 0.8.1, even when they are set (`LOSSY_DOWNGRADES`): the archive derives them, and re-stamps them anyway.
+`migrate()` drops `annotationRecords` when downgrading below 0.8.1, even when it is set (`LOSSY_DOWNGRADES`): the archive derives it, and re-stamps it anyway.
 
 </details>
 
-### Alternative: a validation record path
+### Earlier strategies
 
-The competing strategy adds a single read-only `Dandiset` field instead, set only by the archive ([dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458)):
+Two earlier proposals recorded the result differently. The annotation record replaces both.
 
-- **`validationRecordPath`:** the object key or prefix, in the archive bucket, of the content validation record of the version's files. It is a plain string, so it stays valid across instances that use different buckets.
-
-How the archive would use it:
-
-- **The path encodes the validation environment.** It would point at the record prefix for the required version code and content fingerprint, `dandisets/{id}/validation/{code}/{fingerprint}/` (see [Record storage](#record-storage)). When the validation target changes, the archive updates the path of every draft in one operation.
-- **No record means not validated.** If no record exists at the path, the version cannot be published.
-- **The record decides the result.** If a record exists, the archive reads it, and allows publishing only if it has no `ERROR` or `CRITICAL` results.
-
-Compared with the three fields:
-
-- **Smaller schema.** No `ValidatorVersions` model, no booleans and no publication rule. The versions remain readable from the version code in the path.
-- **Gating moves to the archive.** The schema cannot read the bucket, so it cannot enforce the result. The archive needs the dedicated publish check listed under the summary's [Alternatives to consider](trusted-content-validation.md#alternatives-to-consider), instead of the schema rule and [Stamping](#stamping)'s reuse of draft validation.
-- **The record is the source of truth.** No booleans are copied into metadata that could fall out of step with the record. Checking a version means reading its record.
-
-The field also goes into the unreleased 0.8.1, and `migrate()` drops it when downgrading below that.
+- **Content validation fields** ([dandi/dandi-schema#456](https://github.com/dandi/dandi-schema/pull/456), open, on the `trusted-validation-1` branch). Three `Dandiset` fields: `validationRequiredVersions` (a `ValidatorVersions`), and the booleans `contentValidationCompleted` and `contentValidationPassed`. The `ValidationRecord` holds the same information in one place: `validatorVersions` is the required versions, a `validationSummary` that is not empty means completed, and an `ERROR` count of 0 means passed. It also shows the warning and info counts, and leaves room for other kinds of record.
+- **Validation record path** ([dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458), closed). One `validationRecordPath` field holding the bucket key or prefix of the record. The schema cannot read the bucket, so it could not enforce the result, and gating would have needed a dedicated publish check in the archive (see the summary's [Alternatives to consider](trusted-content-validation.md#alternatives-to-consider)).
 
 ## dandi-archive
 
@@ -328,7 +376,7 @@ Per-asset results are not kept from one job to the next, because an asset's resu
 
 ### Settings
 
-- **`DJANGO_DANDI_VALIDATION_GATING`** (boolean, off by default). When on, the content validation fields are stamped into draft metadata and publication is gated. When off, the fields are removed from each draft the next time it goes `PENDING`, so turning gating off takes effect gradually.
+- **`DJANGO_DANDI_VALIDATION_GATING`** (boolean, off by default). When on, a `ValidationRecord` is stamped into each draft's `annotationRecords` and publication is gated. When off, it is removed from each draft the next time it goes `PENDING`, so turning gating off takes effect gradually.
 
 The validation target is not a setting (see [Version updates](trusted-content-validation-worker.md#version-updates)), and the worker's token is described under [Credentials and access](trusted-content-validation-worker.md#credentials-and-access).
 
@@ -416,12 +464,12 @@ The worker turns each job into a record and a summary; how it does so is describ
 
 **Complete runs.** A run is complete when every NWB and BIDS file has an outcome. Zarr-backed assets (NWB or BIDS stored as Zarr) are counted as "not checked" for now (see [Open questions](trusted-content-validation.md#open-questions)). Files are streamed rather than downloaded, and in stream mode dandi-cli skips the checks that need a BIDS file's content, such as reading NIfTI headers, so those checks don't run. A failure of the worker itself, such as a file it could not read, never counts as a content error: the worker retries it and, if it persists, reports the job as failed.
 
-**Storing a result.** Only `ERROR` and `CRITICAL` results block publication: for a complete run, `success` is true when there are none. The archive applies this policy, not the worker. If the draft's fingerprint changed during the run, the row is marked `superseded` and the reconciler queues a new run; otherwise the row is marked `complete` and the draft is stamped (see [Stamping](#stamping)). The draft is never set back to `PENDING`.
+**Storing a result.** Only `ERROR` results block publication: for a complete run, `success` is true when there are none. The archive applies this policy, not the worker. If the draft's fingerprint changed during the run, the row is marked `superseded` and the reconciler queues a new run; otherwise the row is marked `complete` and the draft is stamped (see [Stamping](#stamping)). The draft is never set back to `PENDING`.
 
 <details>
 <summary>Implementation</summary>
 
-`success` is `counts.CRITICAL + counts.ERROR == 0`. dandi-cli maps validator severities onto its own as follows:
+`success` is `counts.ERROR == 0`. dandi-cli gives no result the `CRITICAL` severity, and maps validator severities onto its own as follows:
 - NWB Inspector: `CRITICAL`, `PYNWB_VALIDATION` and `ERROR` → `ERROR`, best-practice violations → `WARNING`. Best-practice suggestions are never reported, because dandi-cli runs NWB Inspector with `importance_threshold=BEST_PRACTICE_VIOLATION`.
 - BIDS validator: errors → `ERROR`, warnings → `HINT`.
 
@@ -456,19 +504,21 @@ The worker writes records without holding any bucket credentials (see [Credentia
 
 ### Stamping
 
-A shared helper, `stamp_validation_fields(version)`, is called by `validate_version_metadata`, when a job is stored, and when staff override a result. The last two stamp only a `VALID` or `INVALID` draft: a `PENDING` or `VALIDATING` draft is stamped by the normal path, and a `PUBLISHING` or `PUBLISHED` draft is never touched.
+A shared helper, `stamp_validation_record(version)`, is called by `validate_version_metadata`, when a job is stored, and when staff override a result. The last two stamp only a `VALID` or `INVALID` draft: a `PENDING` or `VALIDATING` draft is stamped by the normal path, and a `PUBLISHING` or `PUBLISHED` draft is never touched.
 
-- **No timestamp change.** Stamping doesn't bump `Version.modified` when only the content validation fields change, so the "Last update" date only moves for real content changes.
-- **Gating.** Draft validation is publish-time validation (see [Current state](#current-state)). So whenever `contentValidationCompleted` or `contentValidationPassed` is `false`, the new schema rule produces an ordinary validation error on that field, and the draft becomes `INVALID`. The existing publish gating handles the rest, and **the publish service needs no new check**.
-- **Owners can't set them.** `Version.strip_metadata` adds the three fields to its computed fields, so owners cannot set them through the metadata editor or the API.
+- **One entry.** The helper sets the draft's single `ValidationRecord` in `annotationRecords`, replacing the one already there and leaving any other kind of record alone.
+- **No timestamp change.** Stamping doesn't bump `Version.modified` when only the `ValidationRecord` changes, so the "Last update" date only moves for real content changes.
+- **Gating.** Draft validation is publish-time validation (see [Current state](#current-state)). So whenever the stamped `validationSummary` is empty or counts an `ERROR`, the new schema rule produces an ordinary validation error on `annotationRecords`, and the draft becomes `INVALID`. The existing publish gating handles the rest, and **the publish service needs no new check**.
+- **Owners can't set it.** `Version.strip_metadata` adds `annotationRecords` to its computed fields, so owners cannot set it through the metadata editor or the API.
+- **Overrides.** The schema rule reads only the summary. So when staff override a result as passing (see [Management commands](#management-commands)), the stamped summary counts 0 `ERROR`, while the row and the full record keep the real counts (see the "Overridden results" [open question](trusted-content-validation.md#open-questions)).
 
 <details>
 <summary>Implementation</summary>
 
 ```python
-def _validation_fields(version: Version) -> dict | None:
+def _validation_record(version: Version) -> dict | None:
     if not settings.DANDI_VALIDATION_GATING or version.required_validators is None:
-        return None  # remove the fields
+        return None  # remove the record
     row = (
         version.validation_summaries.filter(
             validators=version.required_validators,
@@ -479,22 +529,23 @@ def _validation_fields(version: Version) -> dict | None:
         .first()
     )
     return {
-        'validationRequiredVersions': validator_versions_metadata(version.required_validators),
+        'schemaKey': 'ValidationRecord',
+        'validatorVersions': validator_versions_metadata(version.required_validators),
         # No complete row: no complete record for this content yet
-        'contentValidationCompleted': row is not None,
-        'contentValidationPassed': row is not None and row.success,
+        'validationSummary': {} if row is None else validation_summary_metadata(row),
     }
 ```
 
 - **Versions.** `validator_versions_metadata` parses the version code and returns it as `ValidatorVersions` metadata: the same six versions under the model's field names (`bids-validator-deno` becomes `bidsValidatorDeno`), plus `"schemaKey": "ValidatorVersions"`.
-- **Writes.** The helper merges the fields into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata changes are to these fields, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
+- **Summary.** `validation_summary_metadata` returns the row's `ERROR`, `WARNING` and `INFO` counts, with 0 for a severity that has no results, and 0 `ERROR` for a row that staff overrode as passing.
+- **Writes.** The helper merges the record into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata change is to this record, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
 - **Concurrency.** The concurrent `aggregate_assets_summary` task already uses optimistic concurrency on `metadata`, so it retries if stamping changed the metadata underneath it.
 
 </details>
 
 ### Publication
 
-Published versions are frozen. The published Version inherits the content validation fields from the draft's metadata, and the draft's fingerprint and required code, and never changes them. Published metadata is immutable, so the published Version stays tied to those validator versions permanently, and since publication requires both booleans to be `true`, its result is always a passing one.
+Published versions are frozen. The published Version inherits the `ValidationRecord` from the draft's metadata, and the draft's fingerprint and required code, and never changes them. Published metadata is immutable, so the published Version stays tied to those validator versions permanently, and since publication requires a `validationSummary` that is not empty and counts no `ERROR`, its result is always a passing one.
 
 Publishing also copies the draft's current result for its required code to the new published Version, as a row pointing at the same record (see [Record storage](#record-storage)). The published Version's banner shows the result straight away, and its content is never validated twice.
 
@@ -513,12 +564,12 @@ There are no separate validation endpoints. `/api/dandisets/{id}/versions/{versi
 - **`stale`:** true when `validation_summary` was produced for content or validators the version no longer has.
 - **`validation_run`:** the state of the current run, if any: queued, running (with files done of total), or failed.
 
-The content validation fields also appear in the raw metadata at `GET /api/dandisets/{id}/versions/{version}/`.
+The `ValidationRecord` also appears in the raw metadata at `GET /api/dandisets/{id}/versions/{version}/`, under `annotationRecords`. Its `validationSummary` holds only the three counts, whereas `validation_summary` above is the archive's fuller summary row.
 
 <details>
 <summary>Implementation</summary>
 
-The three fields are added to `VersionDetailSerializer`.
+The three fields above (`validation_summary`, `stale` and `validation_run`) are added to `VersionDetailSerializer`.
 
 </details>
 
@@ -530,28 +581,28 @@ The three fields are added to `VersionDetailSerializer`.
   - text naming the validators and their versions;
   - "results predate the latest changes" when `stale`;
   - "Zarr assets not checked" when applicable.
-- **Pending, not error.** While `contentValidationCompleted` is `false`, its validation error is shown as pending, not counted in the error total, and the Publish button says "Waiting for content validation". The page polls `/info/` while a run is queued or running.
+- **Pending, not error.** While the `ValidationRecord`'s `validationSummary` is empty, its validation error is shown as pending, not counted in the error total, and the Publish button says "Waiting for content validation". The page polls `/info/` while a run is queued or running.
 - **Details:** the validation dialog gains a tab built from `top_issues`, plus a link to the full record. Each issue maps to the dialog's existing `{field, message, path}` shape, so grouping by path works unchanged.
-- **Validation error:** a clearer message and icon for the `contentValidationPassed` error.
+- **Validation error:** a clearer message and icon for the error of a `validationSummary` that counts an `ERROR`.
 
 <details>
 <summary>Implementation</summary>
 
 - **Banner:** `DandisetMain.vue`.
-- **Pending:** `DandisetPublish.vue` (`publishDisabledMessage`, `publishButtonDisabled`) disables publishing on any version validation error, and `DandisetValidationErrors.vue` counts every one as a "metadata validation error". Both treat the `contentValidationCompleted` error as pending instead.
+- **Pending:** `DandisetPublish.vue` (`publishDisabledMessage`, `publishButtonDisabled`) disables publishing on any version validation error, and `DandisetValidationErrors.vue` counts every one as a "metadata validation error". Both treat the `annotationRecords` error as pending instead while the metadata's `validationSummary` is empty.
 - **Details:** a new tab in `ValidationErrorDialog.vue`.
-- **Validation error:** entries for `contentValidationCompleted` and `contentValidationPassed` in `VALIDATION_ICONS`.
+- **Validation error:** an entry for `annotationRecords` in `VALIDATION_ICONS`.
 
 </details>
 
 ### Search
 
-Free-text search leaves out the content validation fields, so searches for "pynwb" or "hdmf" don't match every stamped version.
+Free-text search leaves out `annotationRecords`, so searches for "pynwb" or "hdmf" don't match every stamped version.
 
 <details>
 <summary>Implementation</summary>
 
-Free-text search casts the whole metadata to text (`Cast('metadata', TextField())` in `views/dandiset.py`). Remove the three fields with the jsonb `-` operator before the cast.
+Free-text search casts the whole metadata to text (`Cast('metadata', TextField())` in `views/dandiset.py`). Remove `annotationRecords` with the jsonb `-` operator before the cast.
 
 </details>
 
@@ -611,9 +662,9 @@ How a draft's `Version.status` changes. These assume gating is on.
 **Draft with changed files.**
 
 1. The owner changes the draft's files. Its fingerprint and required versions update (see [Required versions](#required-versions)), and the draft goes `PENDING`.
-2. Stamping sets `contentValidationCompleted` and `contentValidationPassed` to `false`. The draft becomes `INVALID` with the rule's "has not completed" error (see [dandi-schema](#dandi-schema)), which the UI shows as pending.
+2. Stamping sets a `ValidationRecord` with the required versions and an empty `validationSummary`. The draft becomes `INVALID` with the rule's "has not completed" error (see [dandi-schema](#dandi-schema)), which the UI shows as pending.
 3. A job is queued and run (see [Triggering](#triggering) and [Validation results](#validation-results)).
-4. When the result is stored, `contentValidationCompleted` becomes `true`. A pass also sets `contentValidationPassed` to `true`, which makes the draft `VALID` and publishable; a failure keeps it `INVALID` with the issues listed. A superseded run leaves the draft at step 2.
+4. When the result is stored, the `validationSummary` is stamped with its counts. A summary with no `ERROR` makes the draft `VALID` and publishable; one that counts an `ERROR` keeps it `INVALID` with the issues listed. A superseded run leaves the draft at step 2.
 
 **Metadata-only edit.**
 
@@ -625,7 +676,7 @@ How a draft's `Version.status` changes. These assume gating is on.
 
 The specifics of each step of the [Proposed Rollout Order](trusted-content-validation.md#proposed-rollout-order), with the same numbering. The worker's part in steps 4 to 8 is under its [Rollout](trusted-content-validation-worker.md#rollout).
 
-1. **dandi-schema:** merge the chosen strategy into `master`, then release it. For the content validation fields, that is the [`trusted-validation-1`](https://github.com/dandi/dandi-schema/tree/trusted-validation-1) branch ([dandi/dandi-schema#456](https://github.com/dandi/dandi-schema/pull/456)), into which [dandi/dandi-schema#455](https://github.com/dandi/dandi-schema/pull/455) was merged. For the validation record path, it is [dandi/dandi-schema#458](https://github.com/dandi/dandi-schema/pull/458).
+1. **dandi-schema:** merge the annotation records ([dandi/dandi-schema#465](https://github.com/dandi/dandi-schema/pull/465)) into `master`, then release them. The earlier [dandi/dandi-schema#456](https://github.com/dandi/dandi-schema/pull/456) and its `trusted-validation-1` branch are then closed without merging (see [Earlier strategies](#earlier-strategies)).
 2. **datalad-fuse:** release with the remfile backend, so the dandi-cli release can depend on it (see [dandi-cli](#dandi-cli)).
 3. **dandi-cli:** release with the changes under [dandi-cli](#dandi-cli).
 4. **dandi-infrastructure:** add the gating variable as `"false"` (see [dandi-infrastructure](#dandi-infrastructure)), and create the worker apps.
