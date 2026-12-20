@@ -127,12 +127,15 @@ async function openFromLandingPage(page: Page) {
   await page.getByRole("link", { name: "data.tsv" }).click();
 }
 async function openFromFolder(page: Page) {
-  await page.goto(filesUrl);
+  await page.goto(rootUrl);
   await page.getByRole("link", { name: "sub-01" }).click();
   await expect(page).toHaveURL(folderUrl);
+  // The folder's listing starts with a row for its parent, which moves the
+  // other rows down when it appears; wait for it, so the click lands on the
+  // row it was aimed at.
+  await expect(page.getByRole("link", { name: ".." })).toBeVisible();
   await page.getByRole("link", { name: "data.tsv" }).click();
 }
-
 // What the viewer makes of a file: text the dialog must contain, and cells it
 // must show exactly.
 const CONTENT_CASES = [
@@ -280,7 +283,7 @@ test.describe("Table viewer", () => {
 
   for (const { from, open, listing, before } of [
     { from: "the landing page", open: openFromLandingPage, listing: rootUrl, before: landingUrl },
-    { from: "a folder", open: openFromFolder, listing: folderUrl, before: filesUrl },
+    { from: "a folder", open: openFromFolder, listing: folderUrl, before: rootUrl },
   ]) {
     for (const { by, close } of [
       { by: "its button", close: closeViewer },
@@ -292,7 +295,9 @@ test.describe("Table viewer", () => {
         await stubListing(page);
         await stubContent(page, TSV);
         await open(page);
-        await expect(dialog(page)).toBeVisible();
+        // Vuetify starts listening for Escape and for outside clicks a moment
+        // after a dialog appears, so wait until it has loaded its file.
+        await expect(dialog(page).getByRole("cell", { name: "sub-01", exact: true })).toBeVisible();
 
         await close(page);
 
