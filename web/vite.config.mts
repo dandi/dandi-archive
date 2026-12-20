@@ -59,6 +59,13 @@ export default defineConfig({
           styles: 'wght@100;300;400;500;700;900',
         }],
       },
+      // Without this, every bundled font file (all four formats of the Material
+      // Design Icons font) is preloaded, which delays the application itself on
+      // slow connections. The stylesheet requests the one format it needs.
+      custom: {
+        families: [],
+        preload: false,
+      },
     }),
     nodePolyfills(),
   ],

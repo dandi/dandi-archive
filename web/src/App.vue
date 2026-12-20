@@ -38,6 +38,17 @@
       </template>
     </v-snackbar>
   </v-app>
+
+  <!-- Shown while the startup requests (server info, schema, login) are pending -->
+  <v-app v-else>
+    <v-main class="d-flex align-center justify-center">
+      <v-progress-circular
+        indeterminate
+        color="primary"
+        size="48"
+      />
+    </v-main>
+  </v-app>
 </template>
 
 <script setup lang="ts">

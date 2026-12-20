@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import RefParser from '@apidevtools/json-schema-ref-parser';
 
-import { dandiRest, user } from '@/rest';
+import { dandiRest, STARTUP_REQUEST_TIMEOUT, user } from '@/rest';
 import { useInstanceStore } from '@/stores/instance';
 import type { User, Version } from '@/types';
 import { draftVersion } from '@/utils/constants';
@@ -129,7 +129,9 @@ export const useDandisetStore = defineStore('dandiset', {
         throw new Error('Could not retrieve server info!');
       }
 
-      const res = await axios.get(instanceStore.info.schema_url);
+      const res = await axios.get(instanceStore.info.schema_url, {
+        timeout: STARTUP_REQUEST_TIMEOUT,
+      });
 
       if (res.status !== 200) {
         throw new Error('Could not retrieve Dandiset Schema!');
