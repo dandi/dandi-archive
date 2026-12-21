@@ -1,106 +1,49 @@
 <template>
-  <v-footer class="text-body-2 border-t">
-    <v-container>
+  <v-footer class="text-body-2 border-t py-4">
+    <v-container class="py-0">
       <CookieBanner />
       <v-row>
         <v-col
+          v-for="group in LINK_GROUPS"
+          :key="group.title"
           cols="12"
-          sm
-          offset-sm="2"
+          sm="4"
         >
-          &copy; 2019 - {{ currentYear }} The DANDI Team<br>
-          <a
-            target="_blank"
-            rel="noopener"
-            :href="`${dandiDocumentationUrl}/terms-policies/terms/`"
-          >Terms</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon> / <a
-            target="_blank"
-            rel="noopener"
-            :href="`${dandiDocumentationUrl}/terms-policies/policies/`"
-          >Policies</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon> / <a
-            target="_blank"
-            rel="noopener"
-            href="https://github.com/dandi/dandi-archive/blob/master/CODE_OF_CONDUCT.md"
-          >Code of Conduct</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
-          <br>
-          version
-          <a
-            class="version-link"
-            :href="githubLink"
-            target="_blank"
-            rel="noopener"
-          >{{ version }}</a>
-        </v-col>
-        <v-col
-          cols="12"
-          sm
-        >
-          Funding / In-Kind Support:<br>
-          - <a
-            target="_blank"
-            rel="noopener"
-            href="https://braininitiative.nih.gov/"
-          >BRAIN Initiative</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon> / <a
-            target="_blank"
-            rel="noopener"
-            href="https://www.nimh.nih.gov/index.shtml"
-          >NIMH</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
-          <br>
-          - <a
-            target="_blank"
-            rel="noopener"
-            href="https://registry.opendata.aws/dandiarchive/"
-          >AWS Open Dataset</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
-          <br>
-          - <a
-            target="_blank"
-            rel="noopener"
-            href="https://netlify.com"
-          >This site is powered by Netlify</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
-        </v-col>
-        <v-col
-          cols="12"
-          sm
-        >
-          Support:<br>
-          - <a
-            target="_blank"
-            rel="noopener"
-            href="mailto:help@dandiarchive.org"
-          >Send an email</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
-          <br>
-          - <a
-            target="_blank"
-            rel="noopener"
-            href="https://github.com/dandi/helpdesk/issues/new/choose"
-          >File an issue</a>
-          <v-icon size="x-small">
-            mdi-open-in-new
-          </v-icon>
+          <div class="font-weight-medium mb-1">
+            {{ group.title }}
+          </div>
+          <div
+            v-if="group.showVersion"
+            class="text-medium-emphasis"
+          >
+            &copy; 2019–{{ currentYear }} DANDI
+            <span class="text-disabled mx-1">·</span>
+            Version
+            <a
+              class="version-link text-medium-emphasis"
+              :href="githubLink"
+              target="_blank"
+              rel="noopener"
+            >{{ version }}</a>
+          </div>
+          <div class="d-flex flex-wrap">
+            <span
+              v-for="(link, i) in group.links"
+              :key="link.text"
+              class="text-no-wrap"
+            >
+              <a
+                :href="link.href"
+                target="_blank"
+                rel="noopener"
+                class="text-light-blue-darken-3 text-decoration-none"
+              >{{ link.text }}</a>
+              <span
+                v-if="i < group.links.length - 1"
+                class="text-disabled mx-1"
+              >·</span>
+            </span>
+          </div>
         </v-col>
       </v-row>
     </v-container>
@@ -111,23 +54,35 @@
 import CookieBanner from './CookieBanner.vue';
 import { dandiDocumentationUrl } from '@/utils/constants';
 
-const version = import.meta.env.VITE_APP_VERSION;
+const version = import.meta.env.VITE_APP_VERSION.replace(/^v/, '');
 const githubLink = import.meta.env.VITE_APP_GIT_REVISION ? `https://github.com/dandi/dandi-archive/commit/${import.meta.env.VITE_APP_GIT_REVISION}` : 'https://github.com/dandi/dandi-archive';
 const currentYear = new Date().getFullYear();
+
+const LINK_GROUPS = [
+  {
+    title: 'DANDI Archive',
+    showVersion: true,
+    links: [
+      { text: 'Terms', href: `${dandiDocumentationUrl}/terms-policies/terms/` },
+      { text: 'Policies', href: `${dandiDocumentationUrl}/terms-policies/policies/` },
+      { text: 'Code of Conduct', href: 'https://github.com/dandi/dandi-archive/blob/master/CODE_OF_CONDUCT.md' },
+    ],
+  },
+  {
+    title: 'Sponsors',
+    links: [
+      { text: 'BRAIN Initiative', href: 'https://braininitiative.nih.gov/' },
+      { text: 'NIMH', href: 'https://www.nimh.nih.gov/index.shtml' },
+      { text: 'AWS Open Dataset', href: 'https://registry.opendata.aws/dandiarchive/' },
+      { text: 'This site is powered by Netlify', href: 'https://netlify.com' },
+    ],
+  },
+  {
+    title: 'Support',
+    links: [
+      { text: 'Send an email', href: 'mailto:help@dandiarchive.org' },
+      { text: 'File an issue', href: 'https://github.com/dandi/helpdesk/issues/new/choose' },
+    ],
+  },
+];
 </script>
-
-<style scoped>
-@media (min-width: 1904px) {
-  .container {
-    max-width: 1185px;
-  }
-}
-
-.version-link {
-  color: inherit;
-}
-
-.version-link:hover {
-  text-decoration: underline;
-}
-</style>
