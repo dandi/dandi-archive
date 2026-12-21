@@ -288,9 +288,13 @@ const pages = computed(() => {
   return Math.ceil(totalDandisets / DANDISETS_PER_PAGE) || 1;
 });
 
-watch([showDrafts, showEmpty], () => {
+// Anything that changes the result set invalidates the current page number.
+// This must flush synchronously, so that the page is reset before the listing
+// request above is re-run. Otherwise that request first goes out with the new
+// filters and the stale page, which may no longer exist.
+watch([showDrafts, showEmpty, () => route.query.search], () => {
   page.value = 1;
-});
+}, { flush: 'sync' });
 
 const queryParams = computed(() => ({
   page: String(page.value),
