@@ -1,32 +1,22 @@
 <template>
-  <v-container
-    class="bg-grey-darken-3 pa-0"
-    fluid
-  >
-    <v-row
-      class="py-6"
-      no-gutters
+  <div class="d-flex justify-center">
+    <template
+      v-for="(stat, i) in stats"
+      :key="stat.name"
     >
-      <template
-        v-for="stat in stats"
-        :key="stat.name"
-      >
-        <v-col
-          class="py-0 flex-grow-1"
-          md="4"
-          sm="4"
-          cols="12"
-        >
-          <SingleStat
-            :name="stat.name"
-            :value="stat.value.toString()"
-            :description="stat.description"
-            :href="stat.href"
-          />
-        </v-col>
-      </template>
-    </v-row>
-  </v-container>
+      <v-divider
+        v-if="i > 0"
+        vertical
+        class="mx-4 mx-sm-8"
+      />
+      <SingleStat
+        :name="stat.name"
+        :value="stat.value"
+        :description="stat.description"
+        :href="stat.href"
+      />
+    </template>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -41,16 +31,15 @@ const size = ref(0);
 
 const stats = computed(() => [
   {
-    name: 'dandisets',
-    value: dandisets.value,
+    name: 'Dandisets',
+    value: dandisets.value.toLocaleString('en-US'),
     description: 'A DANDI dataset including files and dataset-level metadata',
     href: '/dandiset',
   },
-  { name: 'users', value: users.value },
-  { name: 'total data size', value: filesize(size.value, { round: 1, base: 10, standard: 'si' }) },
+  { name: 'Users', value: users.value.toLocaleString('en-US') },
+  { name: 'Total data size', value: filesize(size.value, { round: 1, base: 10, standard: 'si' }) },
 ]);
 
-// equivalent of async created method in options API
 dandiRest.stats().then((data) => {
   dandisets.value = data.dandiset_count;
   users.value = data.user_count;

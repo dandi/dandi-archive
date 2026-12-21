@@ -1,50 +1,36 @@
 <template>
-  <div>
-    <v-row
-      class="text-h3 font-weight-thin text-center text-white"
-      no-gutters
+  <div class="text-center">
+    <div
+      class="text-h4 font-weight-light text-light-blue-darken-2"
+      data-id="value"
     >
-      <v-col
-        class="pa-0"
-        data-id="value"
-      >
-        {{ value }}
-      </v-col>
-    </v-row>
-    <v-row
-      class="text-h6 font-weight-light text-center text-light-blue-lighten-1"
-      no-gutters
+      {{ value }}
+    </div>
+    <div
+      class="text-body-2 text-medium-emphasis d-flex align-center justify-center ga-1"
+      data-id="name"
     >
-      <v-col
-        class="pa-0"
-        data-id="name"
+      <a
+        v-if="href"
+        :href="href"
+        class="text-light-blue-darken-3 text-decoration-none"
+      >{{ name }}</a>
+      <span v-else>{{ name }}</span>
+      <v-tooltip
+        v-if="description"
+        location="right"
       >
-        <a
-          v-if="href"
-          :href="href"
-          style="color: inherit;"
-        >
-          {{ name }}</a>
-        <span v-else>
-          {{ name }}
-        </span>
-        <v-tooltip
-          v-if="description"
-          location="right"
-        >
-          <template #activator="{ props }">
-            <v-icon
-              color="grey"
-              size="medium"
-              v-bind="props"
-            >
-              mdi-help-circle
-            </v-icon>
-          </template>
-          {{ description }}
-        </v-tooltip>
-      </v-col>
-    </v-row>
+        <template #activator="{ props }">
+          <v-icon
+            size="x-small"
+            v-bind="props"
+          >
+            mdi-help-circle-outline
+          </v-icon>
+        </template>
+        {{ description }}
+      </v-tooltip>
+    </div>
   </div>
 </template>
 
