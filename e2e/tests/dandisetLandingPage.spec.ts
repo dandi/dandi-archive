@@ -61,8 +61,10 @@ test.describe("dandiset landing page", async () => {
     const dandisetName = faker.lorem.words();
     const dandisetDescription = faker.lorem.sentences();
     await registerDandiset(newPage, dandisetName, dandisetDescription);
+    // The owner's name also renders as the contact and a contributor, so match only this card.
+    const ownerChips = newPage.locator(".v-card:has(> .v-card-title:text-is('Owners')) .v-chip");
     await expect(newPage.getByText(otherUserName)).toHaveCount(0);
-    await expect(newPage.getByText(ownerName)).toHaveCount(1);
+    await expect(ownerChips).toHaveText([ownerName]);
 
     // Add the additional owner
     await newPage.getByRole("button", { name: "Manage Owners" }).click();
