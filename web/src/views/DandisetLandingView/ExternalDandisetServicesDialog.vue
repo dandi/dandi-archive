@@ -48,6 +48,31 @@
           <span>Open the Dandiset in Neurosift</span>
         </v-tooltip>
         <v-tooltip
+          v-if="sciganticURL"
+          open-on-hover
+          location="left"
+        >
+          <template #activator="{ props }">
+            <div v-bind="props">
+              <v-list-item
+                :href="sciganticURL"
+                target="_blank"
+                rel="noopener"
+              >
+                <v-icon
+                  color="primary"
+                  start
+                  size="small"
+                >
+                  mdi-notebook-outline
+                </v-icon>
+                Scigantic
+              </v-list-item>
+            </div>
+          </template>
+          <span>Open the Dandiset in a cloud notebook on Scigantic</span>
+        </v-tooltip>
+        <v-tooltip
           open-on-hover
           location="left"
         >
@@ -129,6 +154,18 @@ const neurosiftURL = computed(() => {
   const stagingParam = instanceStore.isSandbox ? '&staging=1' : '';
 
   return `https://neurosift.app/dandiset/${dandisetId}?dandisetVersion=${dandisetVersion}${stagingParam}`;
+});
+
+// Scigantic catalogs the open Dandisets on the production instance and reads their
+// assets from the public bucket, so it has nothing to show for an embargoed Dandiset
+// or for an identifier from any other deployment.
+const sciganticURL = computed(() => {
+  const dandiset = currentDandiset.value?.dandiset;
+  if (!dandiset || !instanceStore.isProduction || dandiset.embargo_status !== 'OPEN') {
+    return undefined;
+  }
+
+  return `https://www.scigantic.com/dandiset/${dandiset.identifier}`;
 });
 
 const aiEditorURL = computed(() => {
