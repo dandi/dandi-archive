@@ -29,6 +29,10 @@ const dandiApiRoot = import.meta.env.VITE_APP_DANDI_API_ROOT.endsWith('/')
 
 const client = axios.create({ baseURL: dandiApiRoot });
 
+// The application renders nothing but a loading indicator until its startup
+// requests finish, so they must fail eventually rather than hang forever.
+const STARTUP_REQUEST_TIMEOUT = 60_000;
+
 let oauthClient: OAuthClient | null = null;
 try {
   if (import.meta.env.VITE_APP_OAUTH_API_ROOT && import.meta.env.VITE_APP_OAUTH_CLIENT_ID) {
@@ -293,7 +297,7 @@ const dandiRest = {
     return client.post(`dandisets/${identifier}/unembargo/`);
   },
   async info(): Promise<Info> {
-    const { data } = await client.get('info/');
+    const { data } = await client.get('info/', { timeout: STARTUP_REQUEST_TIMEOUT });
     return data;
   },
   async stats() {
@@ -346,6 +350,7 @@ const insideIFrame = (): boolean => window.self !== window.top;
 const cookiesEnabled = (): boolean => navigator.cookieEnabled;
 
 export {
+  STARTUP_REQUEST_TIMEOUT,
   client,
   dandiRest,
   loggedIn,
