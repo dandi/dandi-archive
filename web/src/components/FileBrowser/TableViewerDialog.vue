@@ -1,8 +1,15 @@
 <template>
+  <!--
+    close-on-back is off because the URL already closes this dialog when the user
+    goes back (see TableViewer.vue). Left on, Vuetify cancels that navigation and
+    asks the dialog to close instead, which sends TableViewer back a second time
+    and leaves the dialog open on a route that no longer matches the URL.
+  -->
   <v-dialog
     v-model="open"
     max-width="90vw"
     scrollable
+    :close-on-back="false"
   >
     <v-card v-if="item">
       <v-card-title class="d-flex align-center">

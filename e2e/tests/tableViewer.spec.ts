@@ -113,6 +113,29 @@ async function openByClick(page: Page) {
   await page.getByRole("link", { name: "data.tsv" }).click();
 }
 
+// The two ways below reach the listing by navigating inside the app, which the
+// two above never do. That matters when the viewer closes: Vuetify treats a
+// move back to an entry the app pushed differently from a move back to the
+// entry the page was loaded on, and only the former used to leave the viewer
+// stuck open.
+const landingUrl = `${clientUrl}/dandiset/${dandisetId}/${dandisetVersion}`;
+const rootUrl = `${filesUrl}?location=`;
+const folderUrl = `${filesUrl}?location=sub-01&page=1`;
+async function openFromLandingPage(page: Page) {
+  await page.goto(landingUrl);
+  await page.getByRole("link", { name: "Files" }).click();
+  await page.getByRole("link", { name: "data.tsv" }).click();
+}
+async function openFromFolder(page: Page) {
+  await page.goto(rootUrl);
+  await page.getByRole("link", { name: "sub-01" }).click();
+  await expect(page).toHaveURL(folderUrl);
+  // The folder's listing starts with a row for its parent, which moves the
+  // other rows down when it appears; wait for it, so the click lands on the
+  // row it was aimed at.
+  await expect(page.getByRole("link", { name: ".." })).toBeVisible();
+  await page.getByRole("link", { name: "data.tsv" }).click();
+}
 // What the viewer makes of a file: text the dialog must contain, and cells it
 // must show exactly.
 const CONTENT_CASES = [
@@ -257,6 +280,52 @@ test.describe("Table viewer", () => {
       expect(page.url()).toBe("about:blank");
     });
   }
+
+  for (const { from, open, listing, before } of [
+    { from: "the landing page", open: openFromLandingPage, listing: rootUrl, before: landingUrl },
+    { from: "a folder", open: openFromFolder, listing: folderUrl, before: rootUrl },
+  ]) {
+    for (const { by, close } of [
+      { by: "its button", close: closeViewer },
+      { by: "the Escape key", close: (page: Page) => page.keyboard.press("Escape") },
+      { by: "a click outside it", close: (page: Page) => page.mouse.click(5, 5) },
+      { by: "the back button", close: (page: Page) => page.goBack() },
+    ]) {
+      test(`a viewer reached from ${from} and closed by ${by} returns to the listing`, async ({ page }) => {
+        await stubListing(page);
+        await stubContent(page, TSV);
+        await open(page);
+        // Vuetify starts listening for Escape and for outside clicks a moment
+        // after a dialog appears, so wait until it has loaded its file.
+        await expect(dialog(page).getByRole("cell", { name: "sub-01", exact: true })).toBeVisible();
+
+        await close(page);
+
+        await expect(dialog(page)).toBeHidden();
+        await expect(page).toHaveURL(listing);
+        // Closing went back exactly one entry: the page the listing was reached
+        // from is still the next one back, and the listing has stayed usable.
+        await expect(page.getByRole("link", { name: "data.tsv" })).toBeVisible();
+        await page.goBack();
+        await expect(page).toHaveURL(before);
+      });
+    }
+  }
+
+  test("a viewer can be opened and closed repeatedly", async ({ page }) => {
+    await stubListing(page);
+    await stubContent(page, TSV);
+    await page.goto(landingUrl);
+    await page.getByRole("link", { name: "Files" }).click();
+
+    for (let i = 0; i < 3; i += 1) {
+      await page.getByRole("link", { name: "data.tsv" }).click();
+      await expect(dialog(page)).toBeVisible();
+      await closeViewer(page);
+      await expect(dialog(page)).toBeHidden();
+      await expect(page).toHaveURL(rootUrl);
+    }
+  });
 
   for (const path of ["notes.txt", "missing.tsv"]) {
     test(`a link naming ${path} leaves the viewer closed`, async ({ page }) => {
