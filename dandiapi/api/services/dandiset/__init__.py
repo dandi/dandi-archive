@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 from dandischema.models import AccessRequirements, AccessType, Organization, RoleType
 
+from dandiapi.api.manifests import all_manifest_filepaths, delete_manifest_files
 from dandiapi.api.models.dandiset import Dandiset, DandisetStar
 from dandiapi.api.models.version import Version
 from dandiapi.api.services import audit
@@ -147,6 +148,12 @@ def delete_dandiset(*, user, dandiset: Dandiset) -> None:
     if dandiset.unembargo_in_progress:
         raise DandisetUnembargoInProgressError
 
+    # Collect the manifest paths before the versions are deleted, since they are
+    # derived from the version rows
+    manifest_paths = [
+        path for version in dandiset.versions.all() for path in all_manifest_filepaths(version)
+    ]
+
     # Delete all versions first, so that AssetPath deletion is cascaded
     # through versions, rather than through zarrs directly
     with transaction.atomic():
@@ -156,6 +163,9 @@ def delete_dandiset(*, user, dandiset: Dandiset) -> None:
 
         dandiset.versions.all().delete()
         dandiset.delete()
+
+        # Only remove the manifest files once the deletion is committed
+        transaction.on_commit(lambda: delete_manifest_files(manifest_paths), robust=True)
 
 
 def star_dandiset(*, user, dandiset: Dandiset) -> int:
