@@ -73,7 +73,8 @@ def validate_asset_metadata_task(asset_id: int) -> None:
         logger.debug('Asset %s not found or already validated', asset_id)
 
 
-@shared_task(soft_time_limit=30)
+# Aggregating the assets of a large dandiset takes minutes
+@shared_task(soft_time_limit=300)
 def validate_version_metadata_task(version_id: int) -> None:
     from dandiapi.api.services.metadata import validate_version_metadata
 
