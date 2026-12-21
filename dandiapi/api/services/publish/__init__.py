@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import copy
 import datetime
 from typing import TYPE_CHECKING
 
 from dandischema.conf import get_instance_config
-from dandischema.metadata import aggregate_assets_summary, validate
+from dandischema.metadata import aggregate_assets_summary, migrate, validate
 from django.contrib.auth.models import User
 from django.db import transaction
 from more_itertools import ichunked
@@ -116,13 +115,35 @@ def _lock_dandiset_for_publishing(*, user: User, dandiset: Dandiset) -> None:  #
         if any(zarr.status != ZarrArchiveStatus.COMPLETE for zarr in draft_zarrs):
             raise DandisetZarrsNotCompleteError
 
+        # A draft validated before the last deployment may no longer be migratable. Refuse it
+        # here, as `_publish_dandiset` failing on it would leave the draft PUBLISHING.
+        try:
+            _migrate_metadata(draft_version.metadata)
+        except ValueError as e:
+            raise DandisetInvalidMetadataError(str(e)) from e
+
         draft_version.status = Version.Status.PUBLISHING
         draft_version.save()
 
 
+def _migrate_metadata(metadata: dict) -> dict:
+    """
+    Return a copy of a draft's metadata in the current schema version.
+
+    A draft may still be in the schema version it was last saved with.
+
+    :raises ValueError: if the metadata cannot be migrated
+    """
+    try:
+        return migrate(metadata, skip_validation=True)
+    except TypeError as e:
+        # `migrate` does not check the types of what it goes through. Report it the way it
+        # reports the metadata it refuses.
+        raise ValueError(f'Cannot migrate metadata to the current schema version: {e!r}') from e
+
+
 def _build_publishable_version_from_draft(draft_version: Version) -> Version:
-    # Make a deep copy of the dict to avoid mutating the draft version's metadata.
-    publishable_version_metadata = copy.deepcopy(draft_version.metadata)
+    publishable_version_metadata = _migrate_metadata(draft_version.metadata)
 
     now = datetime.datetime.now(datetime.UTC)
     # inject the publishedBy and datePublished fields
@@ -194,6 +215,7 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
             )
 
         draft_assets: QuerySet[Asset] = old_version.assets.filter(published=False)
+        assets_published = draft_assets.exists()
 
         # Batch bulk creates to avoid blowing up memory when there are a lot of assets
         for asset_ids_batch in ichunked(
@@ -220,8 +242,9 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
         # Add asset paths with new version
         add_version_asset_paths(version=new_version)
 
-        # Copy the finalized assetsSummary to the draft version in case it wasn't up to date
-        # before starting the publish.
+        # Leave the draft as it was published: in the current schema version, and with the
+        # finalized assetsSummary, in case it wasn't up to date before starting the publish.
+        old_version.metadata = _migrate_metadata(old_version.metadata)
         old_version.metadata['assetsSummary'] = new_version.metadata['assetsSummary']
         # Set the version of the draft to PUBLISHED so that it cannot be published again without
         # being modified and revalidated
@@ -246,6 +269,10 @@ def _publish_dandiset(dandiset_id: int, user_id: int) -> None:
         # existing behavior.
         transaction.on_commit(lambda: _create_doi(new_version.id), robust=True)
         transaction.on_commit(lambda: write_manifest_files.delay(new_version.id))
+        # Publishing changed the draft's metadata, and that of the assets it published
+        transaction.on_commit(
+            lambda: write_manifest_files.delay(old_version.id, assets=assets_published)
+        )
 
         user = User.objects.get(id=user_id)
         audit.publish_dandiset(

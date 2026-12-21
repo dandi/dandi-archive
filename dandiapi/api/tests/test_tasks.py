@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import json
@@ -19,11 +20,12 @@ from zarr_checksum.checksum import EMPTY_CHECKSUM
 from zarr_checksum.generators import ZarrArchiveFile
 
 from dandiapi.api import tasks
-from dandiapi.api.manifests import _dandiset_jsonld_path
+from dandiapi.api.manifests import _assets_jsonld_path, _dandiset_jsonld_path
 from dandiapi.api.models import Asset, Version
 from dandiapi.api.services.asset import _add_asset_to_version
 from dandiapi.api.services.metadata import validate_asset_metadata, validate_version_metadata
 from dandiapi.api.services.publish import _lock_dandiset_for_publishing
+from dandiapi.api.services.publish.exceptions import DandisetInvalidMetadataError
 from dandiapi.api.tests.factories import AssetBlobFactory, DraftVersionFactory, UserFactory
 from dandiapi.zarr.models import ZarrArchiveStatus
 
@@ -242,9 +244,101 @@ def test_validate_version_metadata_malformed_schema_version(asset: Asset):
 
     assert draft_version.status == Version.Status.INVALID
     assert len(draft_version.validation_errors) == 1
-    assert draft_version.validation_errors[0]['message'].startswith(
-        'Metadata version xxx is not allowed.'
+    assert 'invalid `schemaVersion`' in draft_version.validation_errors[0]['message']
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_and_publish_migrate_old_schema_version(
+    draft_asset_factory, django_capture_on_commit_callbacks
+):
+    user = UserFactory.create()
+    draft_version = DraftVersionFactory.create(dandiset__owners=[user])
+    draft_version.assets.add(draft_asset_factory(status=Asset.Status.VALID))
+    # Before 0.6.0 these had no `schemaKey`, which `migrate` adds
+    draft_version.metadata['schemaVersion'] = '0.4.4'
+    draft_version.metadata['relatedResource'] = [
+        {'url': 'https://example.com/', 'relation': 'dcite:IsDescribedBy'}
+    ]
+    draft_version.save()
+    draft_metadata = copy.deepcopy(draft_version.metadata) | {'assetsSummary': None}
+
+    tasks.validate_version_metadata_task(draft_version.id)
+    draft_version.refresh_from_db()
+    assert draft_version.validation_errors == []
+    assert draft_version.status == Version.Status.VALID
+    # Validation does not migrate the draft
+    assert draft_version.metadata | {'assetsSummary': None} == draft_metadata
+
+    _lock_dandiset_for_publishing(user=user, dandiset=draft_version.dandiset)
+    with django_capture_on_commit_callbacks(execute=True):
+        tasks.publish_dandiset_task(draft_version.dandiset.id, user.id)
+
+    # Publishing migrates both the published version and the draft
+    draft_version.refresh_from_db()
+    assert draft_version.status == Version.Status.PUBLISHED
+    for version in (draft_version, draft_version.dandiset.versions.latest('created')):
+        assert version.metadata['schemaVersion'] == DANDI_SCHEMA_VERSION
+        assert version.metadata['relatedResource'][0]['schemaKey'] == 'Resource'
+    # ... and the draft's manifests are rewritten, with its now published asset
+    with default_storage.open(_dandiset_jsonld_path(draft_version)) as f:
+        assert json.loads(f.read())['schemaVersion'] == DANDI_SCHEMA_VERSION
+    with default_storage.open(_assets_jsonld_path(draft_version)) as f:
+        assert 'datePublished' in json.loads(f.read())[0]
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_publish_no_new_assets_leaves_draft_asset_manifests(
+    published_asset_factory, django_capture_on_commit_callbacks
+):
+    user = UserFactory.create()
+    draft_version = DraftVersionFactory.create(
+        status=Version.Status.PUBLISHING, dandiset__owners=[user]
     )
+    draft_version.assets.add(published_asset_factory())
+
+    with django_capture_on_commit_callbacks(execute=True):
+        tasks.publish_dandiset_task(draft_version.dandiset.id, user.id)
+
+    # No asset got published, so only the draft's own manifests are rewritten
+    assert default_storage.exists(_dandiset_jsonld_path(draft_version))
+    assert not default_storage.exists(_assets_jsonld_path(draft_version))
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_lock_dandiset_for_publishing_unmigratable(draft_asset_factory):
+    user = UserFactory.create()
+    draft_version = DraftVersionFactory.create(status=Version.Status.VALID, dandiset__owners=[user])
+    draft_version.assets.add(draft_asset_factory(status=Asset.Status.VALID))
+    # As if it was validated before `migrate` got to refuse it
+    draft_version.metadata['schemaVersion'] = 'xxx'
+    draft_version.save()
+
+    with pytest.raises(DandisetInvalidMetadataError) as excinfo:
+        _lock_dandiset_for_publishing(user=user, dandiset=draft_version.dandiset)
+    assert 'invalid `schemaVersion`' in excinfo.value.message
+
+    draft_version.refresh_from_db()
+    assert draft_version.status == Version.Status.VALID
+
+
+@pytest.mark.ai_generated
+@pytest.mark.django_db
+def test_validate_version_metadata_unmigratable(asset: Asset):
+    draft_version = DraftVersionFactory.create()
+    draft_version.assets.add(asset)
+    draft_version.metadata['schemaVersion'] = '0.4.4'
+    draft_version.metadata['about'] = None
+    draft_version.save()
+
+    tasks.validate_version_metadata_task(draft_version.id)
+    draft_version.refresh_from_db()
+
+    assert draft_version.status == Version.Status.INVALID
+    assert len(draft_version.validation_errors) == 1
+    assert draft_version.validation_errors[0]['message'].startswith('Cannot migrate metadata')
 
 
 @pytest.mark.django_db

@@ -51,15 +51,17 @@ def calculate_sha256(blob_id: str | UUID) -> None:
 
 
 @shared_task(soft_time_limit=360)
-def write_manifest_files(version_id: int) -> None:
+def write_manifest_files(version_id: int, *, assets: bool = True) -> None:
+    """Write the manifests of a version; `assets=False` skips those of its assets' metadata."""
     version: Version = Version.objects.get(id=version_id)
     logger.info('Writing manifests for version %s:%s', version.dandiset.identifier, version.version)
 
     write_dandiset_yaml(version)
-    write_assets_yaml(version)
     write_dandiset_jsonld(version)
-    write_assets_jsonld(version)
     write_collection_jsonld(version)
+    if assets:
+        write_assets_yaml(version)
+        write_assets_jsonld(version)
 
 
 @shared_task(soft_time_limit=10)
