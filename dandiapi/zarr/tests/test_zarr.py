@@ -179,6 +179,30 @@ def test_zarr_rest_get_embargoed(api_client, embargoed_zarr_archive_factory):
 
 
 @pytest.mark.django_db
+def test_zarr_rest_files_embargoed(api_client, embargoed_zarr_archive_factory, zarr_file_factory):
+    """Only owners can list, check, or download the files of an embargoed zarr."""
+    zarr_archive = embargoed_zarr_archive_factory()
+    zarr_file = zarr_file_factory(zarr_archive=zarr_archive)
+    url = f'/api/zarr/{zarr_archive.zarr_id}/files/'
+    prefix = {'prefix': str(zarr_file.path)}
+    download = {**prefix, 'download': True}
+
+    user = UserFactory.create()
+    for requester in (None, user):
+        api_client.force_authenticate(user=requester)
+        assert api_client.get(url).status_code == 404
+        assert api_client.head(url, prefix).status_code == 404
+        assert api_client.get(url, download).status_code == 404
+
+    add_dandiset_owner(zarr_archive.dandiset, user)
+    resp = api_client.get(url)
+    assert resp.status_code == 200
+    assert [file['Key'] for file in resp.json()['results']] == [str(zarr_file.path)]
+    assert api_client.head(url, prefix).status_code == 302
+    assert api_client.get(url, download).status_code == 302
+
+
+@pytest.mark.django_db
 def test_zarr_rest_list_embargoed(api_client, zarr_archive_factory):
     user = UserFactory.create()
     api_client.force_authenticate(user=user)
