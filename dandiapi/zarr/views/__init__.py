@@ -256,7 +256,7 @@ class ZarrViewSet(ReadOnlyModelViewSet):
     @action(methods=['HEAD', 'GET'], detail=True)
     def files(self, request, zarr_id: str):
         """List files in a zarr archive."""
-        zarr_archive = get_object_or_404(ZarrArchive, zarr_id=zarr_id)
+        zarr_archive = get_object_or_404(self.get_queryset(), zarr_id=zarr_id)
         serializer = ZarrExploreInputSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
 
