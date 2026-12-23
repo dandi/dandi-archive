@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import Min, Q
+from django.db.models.functions import Upper
 from django.urls import reverse
 from django_extensions.db.models import TimeStampedModel
 
@@ -140,6 +141,10 @@ class Asset(PublishableMetadataMixin, TimeStampedModel):
                 name='%(app_label)s_%(class)s_status_pending',
                 condition=Q(status=AssetStatus.PENDING),
             ),
+            # The asset list's `?path=` filter is a case-insensitive prefix match, which runs as
+            # `UPPER(path) LIKE UPPER('<prefix>%')`. The indexes on `path` itself can't serve
+            # that, so without this every lookup of a path that doesn't exist scans the table.
+            models.Index(Upper('path'), name='%(app_label)s_%(class)s_path_upper'),
         ]
         constraints = [
             models.CheckConstraint(
