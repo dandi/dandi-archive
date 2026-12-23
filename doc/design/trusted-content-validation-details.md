@@ -96,20 +96,24 @@ Add a generic `AnnotationRecord` model, a `ValidationRecord` kind of it, and one
 
 - **`annotationRecords`:** a list of the records the archive made of the version. Every record is a kind of `AnnotationRecord`, so later kinds of record can join the list without new `Dandiset` fields. The archive adds one `ValidationRecord` to it. That record also acts as the switch for the publication rule below: the archive adds none unless gating is on, so the rule changes nothing for other archive instances or for already-published metadata.
 - **`ValidationRecord.validatorVersions`:** the exact validator versions whose validation of the version's contents decides whether it can be published (the draft's [required versions](#required-versions)).
-- **`ValidationRecord.validationSummary`:** the number of results of each severity that the validation with exactly those versions found for the version's current contents, as a map with the keys `ERROR`, `WARNING` and `INFO`. It is empty until that validation has completed.
+- **`ValidationRecord.validationSummary`:** the number of results of each severity that the validation with exactly those versions found for the version's current contents, as an object with the counts `ERROR`, `WARNING` and `INFO`. It is an empty object until that validation has completed.
 
 Throughout these documents, "record" alone still means the full output of a run in the bucket (see [Record storage](#record-storage)). The entry in the metadata is always written `ValidationRecord`.
 
-`ValidatorVersions` has one required field per validator package: `dandi`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. These are the six packages of the version code, which the dandi-validations project also uses to tag its images. A set of required versions therefore always names all six, and nothing else:
+`ValidatorVersions` has one required field per validator package: `dandiCli`, `dandischema`, `nwbinspector`, `pynwb`, `hdmf` and `bidsValidatorDeno`. These are the six packages of the version code, which the dandi-validations project also uses to tag its images. A set of required versions therefore always names all six, and nothing else:
 
 - **Plain releases only.** Each version must match `MAJOR.MINOR.PATCH`, reusing dandischema's `VERSION_NUM_PATTERN` (`\d+\.\d+\.\d+`), so pre-release, post-release and local versions are rejected (see [Validator versions](#validator-versions)).
 - **No unknown validators.** Any other key is a validation error rather than being dropped, and the JSON schema sets `additionalProperties` to `false`.
 - **String form.** `str()` of a `ValidatorVersions` lists its versions as `name==version` pairs, which the publication errors below use.
 
-`validationSummary` is either empty or complete:
+`validationSummary` is one of two models, so it is either pending or complete:
 
-- **Three severities.** Its only keys are `ERROR`, `WARNING` and `INFO`, and each count is a non-negative integer. `CRITICAL` is left out: dandi-cli gives that severity to no result (see [Validation results](#validation-results)). `HINT` results are not counted here either. They stay in the full record and in the archive's summary table.
-- **All or none.** A summary that is not empty must count all three severities. A completed validation that found nothing is therefore `{"ERROR": 0, "WARNING": 0, "INFO": 0}`, which differs from the empty summary of a validation that has not completed.
+- **`PendingValidationSummary`:** an empty object, the default. It means the validation has not completed.
+- **`CompletedValidationSummary`:** the counts `ERROR`, `WARNING` and `INFO`, each a required non-negative integer. A completed validation that found nothing is therefore `{"ERROR": 0, "WARNING": 0, "INFO": 0}`, which differs from the empty object of a validation that has not completed.
+- **Three severities.** `CRITICAL` is left out: dandi-cli gives that severity to no result (see [Validation results](#validation-results)). `HINT` results are not counted here either. They stay in the full record and in the archive's summary table.
+- **No partial summaries.** Both models forbid other fields, so a summary with only some of the counts, or with another severity, matches neither. The JSON Schema enforces this too, since each model is its own definition.
+- **Not records.** The two models are plain values with no `schemaKey`, unlike `ValidationRecord` and the other DANDI models. In JSON-LD, `ERROR`, `WARNING` and `INFO` are therefore terms only inside `validationSummary`, not global ones.
+- **Telling them apart.** In Python, a pending summary is an instance like any other, so it is truthy. Code checks `isinstance(summary, PendingValidationSummary)`, and reads a count as an attribute (`summary.ERROR`).
 
 <details>
 <summary>Implementation</summary>
@@ -124,7 +128,7 @@ class ValidatorVersions(DandiBaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    dandi: str = Field(
+    dandiCli: str = Field(
         pattern=rf"^{VERSION_NUM_PATTERN}$",
         title="dandi-cli version",
         description="Exact version of dandi-cli, which runs the validators and "
@@ -193,6 +197,34 @@ class ValidationSeverity(Enum):
     INFO = "INFO"
 
 
+class PendingValidationSummary(BaseModel):
+    """An empty object means validation has not completed.
+
+    It is an instance like any other, so it is truthy: tell a pending summary
+    from a completed one with ``isinstance``.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", title=name2title("PendingValidationSummary")
+    )
+
+
+class CompletedValidationSummary(BaseModel):
+    """A completed run reports every count, including zeros.
+
+    The counts are attributes named after the severities (``summary.ERROR``),
+    not items keyed by `ValidationSeverity`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid", title=name2title("CompletedValidationSummary")
+    )
+
+    ERROR: int = Field(ge=0)
+    WARNING: int = Field(ge=0)
+    INFO: int = Field(ge=0)
+
+
 class AnnotationRecord(DandiBaseModel):
     """Record of an annotation that the archive makes of a Dandiset
 
@@ -217,8 +249,8 @@ class ValidationRecord(AnnotationRecord):
         description="Exact versions of the validators that the validation must use.",
         json_schema_extra={"readOnly": True, "nskey": DANDI_NSKEY},
     )
-    validationSummary: Dict[ValidationSeverity, Annotated[int, Field(ge=0)]] = Field(
-        default_factory=dict,
+    validationSummary: PendingValidationSummary | CompletedValidationSummary = Field(
+        default_factory=PendingValidationSummary,
         title="Validation summary",
         description="Number of results of each severity (ERROR, WARNING and INFO) that "
         "the validation with validatorVersions found. Empty until that validation has "
@@ -228,26 +260,6 @@ class ValidationRecord(AnnotationRecord):
     schemaKey: Literal["ValidationRecord"] = Field(  # type: ignore[assignment]
         "ValidationRecord", validate_default=True, json_schema_extra={"readOnly": True}
     )
-
-    @field_validator("validationSummary")
-    @classmethod
-    def check_validation_summary(
-        cls, v: Dict[ValidationSeverity, int]
-    ) -> Dict[ValidationSeverity, int]:
-        """Require a count for every severity, unless the summary is empty.
-
-        A completed validation that found nothing then differs from one that
-        has not completed.
-        """
-        missing = [
-            severity.value for severity in ValidationSeverity if severity not in v
-        ]
-        if v and missing:
-            raise ValueError(
-                f"validationSummary must be empty or count every severity; "
-                f"missing: {', '.join(missing)}"
-            )
-        return v
 
 
 class Dandiset(CommonModel):
@@ -271,15 +283,15 @@ A `ValidationRecord` has three states:
 
 | `validationSummary` | Meaning |
 |---|---|
-| `{}` | Not completed: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
+| `{}` (`PendingValidationSummary`) | Not completed: no complete record exists yet for the current content. This covers queued and running validation, and runs that could not complete. |
 | `ERROR` above 0 | Failed: the record has at least one `ERROR` result. |
 | `ERROR` equal to 0 | Passed, whatever the `WARNING` and `INFO` counts. |
 
-Extend `Dandiset.check_publication_status` so that a published Dandiset is rejected if it has a `ValidationRecord` whose `validationSummary` is empty or counts an `ERROR`. The error is reported against `annotationRecords`, and names the required versions, for example:
+Extend `Dandiset.check_publication_status` so that a published Dandiset is rejected if it has a `ValidationRecord` whose `validationSummary` is pending or counts an `ERROR`. The error is reported against `annotationRecords`, and names the required versions, for example:
 
-> validationSummary counts 2 ERROR: content validation with dandi==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bidsValidatorDeno==2.1.0 found errors, and it must pass before publishing
+> validationSummary counts 2 ERROR: content validation with dandiCli==0.75.0, dandischema==0.12.0, nwbinspector==0.7.1, pynwb==3.1.0, hdmf==4.1.0, bidsValidatorDeno==2.1.0 found errors, and it must pass before publishing
 
-When the summary is empty, the error starts with "validationSummary is empty" instead, and says that content validation "has not completed for the current files".
+When the summary is pending, the error starts with "validationSummary is empty" instead, and says that content validation "has not completed for the current files".
 
 <details>
 <summary>Implementation</summary>
@@ -288,24 +300,24 @@ Inside the branch for published Dandisets (the one where `datePublished` is set)
 
 ```python
 for record in self.annotationRecords or []:
-    if not record.validationSummary:
+    summary = record.validationSummary
+    if isinstance(summary, PendingValidationSummary):
         err(
             "annotationRecords",
             f"validationSummary is empty: content validation with "
             f"{record.validatorVersions} has not completed for the "
             f"current files, and it must pass before publishing",
         )
-    elif record.validationSummary[ValidationSeverity.ERROR]:
+    elif summary.ERROR:
         err(
             "annotationRecords",
-            f"validationSummary counts "
-            f"{record.validationSummary[ValidationSeverity.ERROR]} ERROR: "
+            f"validationSummary counts {summary.ERROR} ERROR: "
             f"content validation with {record.validatorVersions} found "
             f"errors, and it must pass before publishing",
         )
 ```
 
-Indexing `ValidationSeverity.ERROR` is safe because a summary that is not empty counts every severity. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
+Reading `summary.ERROR` is safe because a summary that is not pending is a `CompletedValidationSummary`, which always has every count. The messages follow the shape of the existing ones (e.g. "publishedBy is required for a published Dandiset").
 
 </details>
 
@@ -536,7 +548,7 @@ def _validation_record(version: Version) -> dict | None:
     }
 ```
 
-- **Versions.** `validator_versions_metadata` parses the version code and returns it as `ValidatorVersions` metadata: the same six versions under the model's field names (`bids-validator-deno` becomes `bidsValidatorDeno`), plus `"schemaKey": "ValidatorVersions"`.
+- **Versions.** `validator_versions_metadata` parses the version code and returns it as `ValidatorVersions` metadata: the same six versions under the model's field names (`dandi` becomes `dandiCli`, and `bids-validator-deno` becomes `bidsValidatorDeno`), plus `"schemaKey": "ValidatorVersions"`.
 - **Summary.** `validation_summary_metadata` returns the row's `ERROR`, `WARNING` and `INFO` counts, with 0 for a severity that has no results, and 0 `ERROR` for a row that staff overrode as passing.
 - **Writes.** The helper merges the record into the draft's metadata, re-runs schema validation, and writes `status`, `validation_errors` and `metadata` with `.update()`. Today `validate_version_metadata` always sets `modified=now`; it skips that when the only metadata change is to this record, since content changes already bump `modified` themselves (see also [#2950](https://github.com/dandi/dandi-archive/pull/2950)).
 - **Concurrency.** The concurrent `aggregate_assets_summary` task already uses optimistic concurrency on `metadata`, so it retries if stamping changed the metadata underneath it.
