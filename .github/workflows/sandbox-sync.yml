@@ -25,14 +25,50 @@ jobs:
           ref: sandbox
 
       - name: Merge master
+        id: merge
         run: |
           git config user.name dandibot
           git config user.email dandibot@mit.edu
 
           # Fast-forwards when sandbox has nothing of its own
-          if ! git merge --no-edit origin/master; then
-            echo "::error::master conflicts with sandbox. Merge master into sandbox by hand, or reset sandbox to master."
-            exit 1
+          if git merge --no-edit origin/master; then
+            git push origin sandbox
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Open a pull request to resolve the conflict
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          # The pull request follows master by itself, so one that is still
+          # open from an earlier conflict already covers this one.
+          pr_url="$(gh pr list --base sandbox --head master --state open --json url --jq '.[].url')"
+          if [ -z "$pr_url" ]; then
+            pr_url="$(gh pr create --base sandbox --head master \
+              --title "Merge master into sandbox" \
+              --body "\`master\` could not be merged into \`sandbox\` automatically, because it conflicts with changes that only exist on \`sandbox\`. Sandbox is not being updated until this is resolved.
+
+          Resolve the conflict locally, and push the merge to \`sandbox\`:
+
+          \`\`\`
+          git fetch origin
+          git checkout -B sandbox origin/sandbox
+          git merge origin/master
+          # resolve the conflicts and commit
           git push origin sandbox
+          \`\`\`
+
+          GitHub then marks this pull request as merged.
+
+          **Do not use the \"Resolve conflicts\" button on this page.** It resolves the conflict by merging \`sandbox\` into \`master\`, which would deploy the sandbox-only changes to production.
+
+          To discard the sandbox-only changes instead, run \`git push --force origin origin/master:sandbox\` and close this pull request.
+
+          Opened by the [sandbox sync workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).")"
+          fi
+
+          echo "::warning::master conflicts with sandbox. Resolve the conflict as described in $pr_url"

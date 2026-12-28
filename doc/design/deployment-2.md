@@ -34,7 +34,26 @@ To try a change on sandbox before it goes to production, open a PR against `sand
 
 The merge is a fast-forward for as long as `sandbox` has no changes of its own. Once it has, each sync adds a merge commit.
 
-If `master` conflicts with something that only exists on `sandbox`, the workflow fails and `sandbox` stays where it was. Either merge `master` into `sandbox` by hand and resolve the conflict, or discard the sandbox-only changes:
+### Conflicts
+If `master` conflicts with something that only exists on `sandbox`, the merge can't be made automatically. `sandbox` stays where it was, and the workflow instead opens a pull request from `master` into `sandbox`. The workflow run still succeeds, with a warning that links to the pull request.
+
+To resolve the conflict, merge `master` into `sandbox` locally and push the result:
+
+```
+git fetch origin
+git checkout -B sandbox origin/sandbox
+git merge origin/master
+# resolve the conflicts and commit
+git push origin sandbox
+```
+
+GitHub then marks the pull request as merged, since `sandbox` contains everything on `master` again. This requires being allowed to push to `sandbox` directly.
+
+Do not use the "Resolve conflicts" button on the pull request. It resolves the conflict by merging `sandbox` into `master`, which would deploy the sandbox-only changes to production.
+
+While the pull request is open, sandbox does not receive anything from `master`. The pull request follows `master` by itself, so further pushes to `master` need no new pull request.
+
+The alternative is to discard the sandbox-only changes, and then close the pull request:
 
 ```
 git push --force origin origin/master:sandbox
@@ -42,7 +61,8 @@ git push --force origin origin/master:sandbox
 
 Resetting `sandbox` this way is also how to remove a change that was tried on sandbox and then abandoned, since nothing else removes it.
 
-The workflow pushes with the `GH_TOKEN` secret instead of `GITHUB_TOKEN`, because a push made with `GITHUB_TOKEN` does not trigger other workflows, and the sandbox backend deploy would never run.
+### Token
+The workflow pushes with the `GH_TOKEN` secret instead of `GITHUB_TOKEN`, because a push made with `GITHUB_TOKEN` does not trigger other workflows, and the sandbox backend deploy would never run. The same goes for CI on the pull request it opens.
 
 ## Releases
 [release.yml](../../.github/workflows/release.yml) is unchanged: merging a PR with the `release` label still makes `auto` bump the version, update `CHANGELOG.md`, tag, and create a GitHub release. A release no longer deploys anything. It only marks a version.
@@ -64,7 +84,7 @@ The Netlify sites choose their branch in the Netlify UI, and `[context.master.en
    git push origin origin/master:refs/heads/sandbox
    ```
 
-   If it gets branch protection, the account behind `GH_TOKEN` must be able to push to it.
+   If it gets branch protection, the account behind `GH_TOKEN` must be able to push to it. That account also needs permission to open pull requests.
 
 2. Prepare the pull request for this change so that the reverts come first, with the deployment change on top of them. `git log --first-parent --oneline origin/release..origin/master` lists what has to be reverted. Revert every entry, newest first:
 
@@ -109,4 +129,4 @@ git revert <revert commit>
 
 Merging the original branch again does nothing, because Git already considers its commits merged.
 
-`sandbox` already has the change, so the sync that follows normally merges cleanly. If the change was developed further on `sandbox` in the meantime, the sync can conflict, which is handled as described under [Keeping `sandbox` up to date](#keeping-sandbox-up-to-date).
+`sandbox` already has the change, so the sync that follows normally merges cleanly. If the change was developed further on `sandbox` in the meantime, the sync can conflict, which is handled as described under [Conflicts](#conflicts).
