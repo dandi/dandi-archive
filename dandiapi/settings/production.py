@@ -74,3 +74,7 @@ sentry_sdk.init(
     traces_sampler=get_sentry_performance_sample_rate,
     profiles_sampler=get_sentry_performance_sample_rate,
 )
+
+# Django already answers a request for an unknown host (such as the
+# herokuapp.com domain) with 400; no need to report such errors up to Sentry.
+sentry_sdk.integrations.logging.ignore_logger('django.security.DisallowedHost')
