@@ -1,12 +1,15 @@
 name: Deploy backend to production
 
 on:
-  release:
-    types: [released]
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - "web/**"
+      - "CHANGELOG.md"
 
-# TODO: enable when we switch to GITHUB_TOKEN
-# permissions:
-#   contents: write
+permissions:
+  contents: read
 
 concurrency:
   # If this workflow is already running, cancel it to avoid a scenario
@@ -16,30 +19,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  reset-release-branch:
-    name: Update release branch
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # fetch history for all branches and tags
-          token: ${{ secrets.GH_TOKEN }}  # TODO: switch to GITHUB_TOKEN
-          ref: release
-
-      - name: Perform reset
-        run: |
-          git reset --hard ${{ github.ref }}
-          git push --force origin release
-
-  production-deploy:
+  deploy:
     name: Deploy to Heroku
     runs-on: ubuntu-24.04
-    needs: reset-release-branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # fetch history for all branches and tags
-          ref: release
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
